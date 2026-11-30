@@ -2,7 +2,7 @@ import { useLocation, useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import { TrendingUp, Target, Settings, Users, CheckSquare, ArrowLeft, Camera, ChevronLeft, Link2 } from "lucide-react";
-import { useState, useRef, useMemo, useEffect } from "react";
+import { useState, useRef, useMemo, useEffect, useId } from "react";
 import { getCompanyIdFromSession, getProcessIdFromSession } from "@/lib/sessionScope";
 import { getOEHref, getOEReturnTab, getProcessQuickHref, positiveScopeId, selectNavigationProcess } from "@/lib/processQuickNavigation";
 import { getPerformanceHref, getPerformanceReturnView } from "@/lib/performanceAreaNavigation";
@@ -74,6 +74,10 @@ const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "O
 // ─── Componente: Card de OTE individual ──────────────────────────────────────
 function OTECard({ ote, index }: { ote: any; index: number }) {
   const [expanded, setExpanded] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
+  const planId = useId();
+  const planPanelId = `ote-plan-${planId}`;
+  const planToggleId = `ote-plan-toggle-${planId}`;
 
   // Sanitización defensiva: asegurar que los valores numéricos sean siempre números
   // (en producción pueden llegar como strings si el usuario escribió texto en el campo)
@@ -154,13 +158,13 @@ function OTECard({ ote, index }: { ote: any; index: number }) {
   return (
     <div className="rounded-xl border overflow-hidden shadow-sm mb-4" style={{ borderColor: "#D6EADD" }}>
       {/* Cabecera: Objetivo Estratégico + Ponderación */}
-      <div className="px-4 py-2 flex items-center justify-between" style={{ backgroundColor: C.veryLightGreen }}>
-        <div className="flex items-center gap-2">
+      <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-2" style={{ backgroundColor: C.veryLightGreen }}>
+        <div className="min-w-0 flex flex-wrap items-center gap-2 break-words">
           <span className="text-xs font-bold uppercase tracking-wide" style={{ color: C.medGreen }}>
             Objetivo Estratégico
           </span>
           {ote.strategicObjective && (
-            <span className="text-xs font-semibold" style={{ color: C.darkGreen }}>
+            <span className="min-w-0 max-w-full break-words text-xs font-semibold" style={{ color: C.darkGreen }}>
               · {ote.strategicObjective}
             </span>
           )}
@@ -173,23 +177,24 @@ function OTECard({ ote, index }: { ote: any; index: number }) {
       {/* Enunciado del OTE con número */}
       <div className="px-4 py-3 bg-white">
         <p className="text-xs font-bold mb-0.5" style={{ color: C.medGreen }}>OTE {index + 1}</p>
-        <p className="font-semibold text-gray-800 text-sm leading-snug">{ote.name}</p>
+        <p className="font-semibold text-gray-800 text-sm leading-snug break-words">{ote.name}</p>
         {ote.strategicObjectiveDescription && (
-          <p className="text-xs mt-1" style={{ color: C.textSecondary }}>{ote.strategicObjectiveDescription}</p>
+          <p className="text-xs mt-1 break-words" style={{ color: C.textSecondary }}>{ote.strategicObjectiveDescription}</p>
         )}
       </div>
 
-      {/* Dos lecturas separadas: resultado del OTE y ejecución del plan. */}
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-0">
-        <div className="min-w-0 md:col-span-2 p-4 text-white break-words" style={{ backgroundColor: C.darkGreen }}>
+      {/* Resultado, seguimiento y ejecución conservan sus lecturas en todo el ancho. */}
+        <div className="w-full min-w-0 p-4 sm:p-5 text-white break-words" style={{ backgroundColor: C.darkGreen }}>
           <ObjectiveResultSummary
             title="Resultado del OTE"
             metrics={resultMetrics}
             unit={isChecklist ? "meses" : ote.unidadMedida}
             variant="dark"
+            layout="horizontal"
           />
+          <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-5 border-t pt-4" style={{ borderColor: "#1B7A3D" }}>
           {ote.trackingType && (
-            <div className="mt-3 pt-2 border-t" style={{ borderColor: "#1B7A3D" }}>
+            <div className="min-w-0">
               <p className="text-xs font-semibold" style={{ color: C.lightGreenText }}>Método de medición del OTE</p>
               <p className="text-xs mt-0.5" style={{ color: C.lightGreenBg }}>
                 {TRACKING_LABELS[ote.trackingType] || ote.trackingType}
@@ -198,32 +203,48 @@ function OTECard({ ote, index }: { ote: any; index: number }) {
             </div>
           )}
 
-          <section className="mt-4 border-t pt-3 space-y-2" style={{ borderColor: "#1B7A3D" }} aria-label="Ejecución del plan (OO y tareas)">
+          <section className={`min-w-0 space-y-3 ${ote.trackingType ? '' : 'md:col-span-2'}`} aria-label="Ejecución del plan (OO y tareas)">
             <h3 className="text-sm font-bold" style={{ color: C.lightGreenText }}>Ejecución del plan (OO y tareas)</h3>
-            <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="min-w-0">
               <p className="text-xs font-semibold" style={{ color: C.lightGreenText }}>{ote.hasMarginOO ? "Cumplimiento ponderado de los OO" : "Avance ponderado hacia las metas OO"}</p>
               <p className="text-2xl font-bold">{ote.hasOO ? formatObjectivePercent(pctOO) : <span className="text-sm text-gray-300">Sin OO</span>}</p>
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-semibold" style={{ color: C.lightGreenText }}>Avance ponderado de tareas completadas</p>
               {tasksAvg !== null
                 ? <p className="text-2xl font-bold">{formatObjectivePercent(tasksAvg)}</p>
                 : <p className="text-sm" style={{ color: C.grayGreen }}>Sin tareas</p>
               }
             </div>
+            </div>
             <p className="text-xs leading-relaxed" style={{ color: C.lightGreenBg }}>
               Completar tareas no equivale a lograr el resultado numérico del OTE.
             </p>
           </section>
+          </div>
+          <div className="mt-5 flex justify-end">
+            <button
+              type="button"
+              id={planToggleId}
+              aria-expanded={planOpen}
+              aria-controls={planPanelId}
+              onClick={() => setPlanOpen(open => !open)}
+              className="inline-flex max-w-full items-center justify-center gap-2 rounded-lg border border-green-300/50 bg-green-950/20 px-4 py-2 text-left text-sm font-semibold text-white hover:bg-green-950/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-200 focus-visible:ring-offset-2 focus-visible:ring-offset-green-900"
+            >
+              <span className="min-w-0 break-words">Avance de OO y Tareas</span>
+              <span aria-hidden="true" className="shrink-0">{planOpen ? '▴' : '▾'}</span>
+            </button>
+          </div>
         </div>
 
-        {/* Columna derecha: Objetivos Operativos */}
-        <div className="min-w-0 md:col-span-3 p-4 bg-white break-words">
+        {/* Detalle de lectura independiente, inicialmente cerrado y debajo del resumen. */}
+        <div id={planPanelId} role="region" aria-labelledby={planToggleId} hidden={!planOpen} className="w-full min-w-0 p-4 sm:p-5 border-t break-words" style={{ backgroundColor: "#F0F9FF", borderColor: "#BAE6FD" }}>
           {!ote.hasOO ? (
             <p className="text-sm text-gray-400 italic">No hay Objetivos Operativos definidos</p>
           ) : (
             <>
-              <p className="text-xs font-bold uppercase mb-2" style={{ color: C.darkGreen }}>Objetivos Operativos</p>
+              <p className="text-xs font-bold uppercase mb-3" style={{ color: "#075985" }}>Objetivos Operativos</p>
               <div className="space-y-2">
                 {ote.objetivosOperativos.slice(0, expanded ? undefined : 3).map((oo: any) => {
                   const metrics = oo.resultMetrics;
@@ -232,10 +253,10 @@ function OTECard({ ote, index }: { ote: any; index: number }) {
                   const resultBadge = marginStatus ? pctBadge(marginStatus === 'inside' ? 100 : marginStatus === 'boundary' ? 70 : marginStatus === 'pending' ? null : 0) : pctBadge(resultProgress);
                   const checklistOO = oo.ooTrackingType === "mensual_checklist";
                   return (
-                  <div key={oo.id} className="rounded-lg p-2" style={{ backgroundColor: C.veryLightGreen }}>
+                  <div key={oo.id} className="min-w-0 rounded-lg border p-3" style={{ backgroundColor: "#E0F2FE", borderColor: "#BAE6FD" }}>
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <p className="text-xs font-medium text-gray-700 flex-1 min-w-0 leading-snug">{oo.description}</p>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${resultBadge}`}>
+                      <p className="text-xs font-medium text-gray-700 flex-1 min-w-0 leading-snug break-words">{oo.description}</p>
+                      <span className={`max-w-full break-words text-xs font-bold px-2 py-0.5 rounded-full ${resultBadge}`}>
                         {metrics?.tolerance ? tolerableMarginStatusLabel(metrics.tolerance) : <>{checklistOO ? "Cumplimiento mensual OO" : "Avance a meta OO"}: {formatObjectivePercent(resultProgress)}</>}
                       </span>
                     </div>
@@ -243,9 +264,9 @@ function OTECard({ ote, index }: { ote: any; index: number }) {
                       <ObjectiveResultSummary title="Resultado del OO" metrics={metrics} unit={checklistOO ? "meses" : oo.unidadMedida} compact />
                     </div>}
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2">
-                      <span className="text-xs" style={{ color: C.textSecondary }}>Pond. {formatObjectivePercent(Number(oo.ponderacion))}</span>
+                      <span className="text-xs" style={{ color: "#475569" }}>Pond. {formatObjectivePercent(Number(oo.ponderacion))}</span>
                       {oo.hasTasks ? (
-                        <span className="text-xs" style={{ color: C.textSecondary }}>
+                        <span className="text-xs" style={{ color: "#475569" }}>
                           Avance de tareas completadas: {oo.tasksAverage !== null ? formatObjectivePercent(Number(oo.tasksAverage)) : "Sin tareas"}
                         </span>
                       ) : (
@@ -256,11 +277,11 @@ function OTECard({ ote, index }: { ote: any; index: number }) {
 
                     {/* Tareas del OO */}
                     {oo.hasTasks && oo.tasks.length > 0 && (
-                      <div className="mt-2 space-y-1 pl-2 border-l-2" style={{ borderColor: C.lightGreenBg }}>
+                      <div className="mt-2 space-y-1 pl-2 border-l-2" style={{ borderColor: "#7DD3FC" }}>
                         {oo.tasks.map((t: any) => (
-                          <div key={t.id} className="flex items-center justify-between gap-2">
-                            <p className="text-xs text-gray-600 flex-1 leading-snug">{t.description}</p>
-                            <span className={`text-xs font-semibold shrink-0 ${pctColor(t.percentageCompleted)}`}>
+                          <div key={t.id} className="min-w-0 flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs text-gray-600 flex-1 min-w-0 leading-snug break-words">{t.description}</p>
+                            <span className={`max-w-full break-words text-xs font-semibold ${pctColor(t.percentageCompleted)}`}>
                               Completada: {formatObjectivePercent(Number(t.percentageCompleted))}
                             </span>
                           </div>
@@ -272,9 +293,9 @@ function OTECard({ ote, index }: { ote: any; index: number }) {
                 })}
                 {ote.objetivosOperativos.length > 3 && (
                   <button
-                    onClick={() => setExpanded(!expanded)}
-                    className="text-xs font-semibold mt-1"
-                    style={{ color: C.medGreen }}
+                    type="button"
+                    onClick={() => setExpanded(open => !open)}
+                    className="max-w-full rounded text-xs font-semibold mt-1 text-sky-800 hover:text-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
                   >
                     {expanded ? "▲ Ver menos" : `▼ Ver ${ote.objetivosOperativos.length - 3} más`}
                   </button>
@@ -283,7 +304,6 @@ function OTECard({ ote, index }: { ote: any; index: number }) {
             </>
           )}
         </div>
-      </div>
     </div>
   );
 }

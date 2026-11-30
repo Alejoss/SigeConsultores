@@ -56,4 +56,37 @@ describe("Panel común de resultados",()=>{
     expect(screen.getByText("Tendencia").parentElement!.querySelector("dd")!.textContent).toBe("Retroceso");
     expect(screen.getByText(/El punto de partida ya coincide con el ideal/)).toBeTruthy();
   });
+  it("mantiene por defecto la lectura vertical existente y activa horizontal solo mediante opt-in", () => {
+    const metrics = calc({ baseline: 140, currentValue: 160, goal: 180 });
+    const view = render(<ObjectiveResultSummary metrics={metrics} variant="dark" />);
+    expect(screen.getByRole("group").querySelector("dl")!.className).toBe("space-y-2");
+    expect(screen.getByText("Resultado actual").parentElement!.querySelector("dd")!.className).toContain("text-right");
+    view.rerender(<ObjectiveResultSummary metrics={metrics} variant="dark" layout="horizontal" />);
+    expect(screen.getByRole("group").querySelector("dl")!.className).toContain("grid-cols-1 sm:grid-cols-2 lg:grid-cols-3");
+    expect(screen.getByText("Resultado actual").parentElement!.className).toContain("min-w-0");
+    expect(screen.getByText("Resultado actual").parentElement!.querySelector("dd")!.className).toContain("text-left");
+    view.rerender(<ObjectiveResultSummary metrics={metrics} compact />);
+    expect(screen.getByRole("group").querySelector("dl")!.className).toBe("space-y-1.5");
+    expect(screen.getByText("Resultado actual").parentElement!.querySelector("dd")!.className).toContain("text-right");
+  });
+  it.each([
+    { name: "puntual decimal y meta superada", metrics: calc({ baseline: 6.8, currentValue: 16, goal: 13 }), unit: "%" },
+    { name: "retroceso negativo", metrics: calc({ baseline: 6.8, currentValue: -2, goal: 13 }), unit: "%" },
+    { name: "medición ausente", metrics: calc({ baseline: 10, currentValue: null, goal: 20 }), unit: "unidades" },
+    { name: "checklist", metrics: calc({ baseline: 0, goal: 12, currentValue: 1, numericComparison: false, goalProgressOverride: 100 / 12 }), unit: "meses" },
+    { name: "tolerancia puntual", metrics: calculateTolerableObjectiveResult(25, { lowerLimit: -20, upperLimit: 20, idealValue: 0, currentValue: 14 }), unit: "%" },
+    { name: "tolerancia mensual", metrics: calculateTolerableObjectiveResult(25, { lowerLimit: -20, upperLimit: 20, idealValue: 0, recordingMode: "mensual", monthlyValues: [25, null, 14] }), unit: "%" },
+  ])("horizontal conserva todos los textos, tooltips y atributos de barra de $name", ({ metrics, unit }) => {
+    const view = render(<ObjectiveResultSummary metrics={metrics} unit={unit} variant="dark" />);
+    const panel = screen.getByRole("group", { name: "Resultado del objetivo" });
+    const textBefore = panel.textContent;
+    const titlesBefore = Array.from(panel.querySelectorAll("[title]")).map(element => element.getAttribute("title"));
+    const progressBefore = panel.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext");
+    const rangeBefore = panel.querySelector('[role="img"]')?.getAttribute("aria-label");
+    view.rerender(<ObjectiveResultSummary metrics={metrics} unit={unit} variant="dark" layout="horizontal" />);
+    expect(panel.textContent).toBe(textBefore);
+    expect(Array.from(panel.querySelectorAll("[title]")).map(element => element.getAttribute("title"))).toEqual(titlesBefore);
+    expect(panel.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe(progressBefore);
+    expect(panel.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(rangeBefore);
+  });
 });

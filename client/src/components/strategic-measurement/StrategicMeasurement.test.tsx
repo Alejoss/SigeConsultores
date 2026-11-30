@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   detail: null as StrategicMeasurementDetail | null,
   overview: null as Overview | null,
   detailQuery: vi.fn(), overviewQuery: vi.fn(),
-  update: vi.fn(), config: vi.fn(), measurement: vi.fn(), create: vi.fn(), invalidate: vi.fn(), canManage: true,
+  update: vi.fn(), config: vi.fn(), measurement: vi.fn(), deleteMeasurement: vi.fn(), create: vi.fn(), invalidate: vi.fn(), canManage: true,
 }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
   strategicObjectives: {
@@ -20,6 +20,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
     update: { useMutation: () => ({ mutateAsync: mocks.update }) },
     saveMeasurementConfig: { useMutation: () => ({ mutateAsync: mocks.config }) },
     saveMeasurement: { useMutation: () => ({ mutateAsync: mocks.measurement }) },
+    deleteMeasurement: { useMutation: () => ({ mutateAsync: mocks.deleteMeasurement }) },
     create: { useMutation: () => ({ mutateAsync: mocks.create, isPending: false }) },
   },
   useUtils: () => ({ strategicObjectives: { getMeasurementDetail: { invalidate: mocks.invalidate }, getMeasurementOverview: { invalidate: mocks.invalidate }, list: { invalidate: mocks.invalidate } } }),
@@ -43,9 +44,115 @@ async function tick(ms = 900) { await act(async () => { vi.advanceTimersByTime(m
 beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-08T12:00:00Z")); vi.clearAllMocks();
   mocks.detail = { objective: objective(), measurements: [] }; mocks.overview = overview(); mocks.canManage = true;
-  for (const fn of [mocks.update, mocks.config, mocks.measurement, mocks.create, mocks.invalidate]) fn.mockResolvedValue({ success: true });
+  for (const fn of [mocks.update, mocks.config, mocks.measurement, mocks.deleteMeasurement, mocks.create, mocks.invalidate]) fn.mockReset().mockResolvedValue({ success: true });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe("Individual OE measurement deletion", () => {
+  const date = "2026-11-07";
+  function history() {
+    const oe = measuredObjective(10, 20, 15);
+    mocks.detail = { objective: oe, measurements: [oe.latestMeasurement!, { id: 2, objectiveId: 12, measurementDate: "2026-11-06", value: 12, percent: 20, observation: "Sobrevive intacta", evidence: "Referencia intacta" }] };
+  }
+  function ask() { fireEvent.click(screen.getByRole("button", { name: /Eliminar medición del 2026-11-07/ })); }
+  function confirm() { fireEvent.click(screen.getByRole("button", { name: "Eliminar medición" })); }
+  function selectAndEdit(value = "16") {
+    fireEvent.change(screen.getByLabelText("Fecha de medición *"), { target: { value: date } });
+    fireEvent.change(screen.getByLabelText("Valor actual del indicador * (USD)"), { target: { value } });
+  }
+  it("shows date and value in shadcn confirmation, cancel neither writes nor discards a draft", async () => {
+    history(); render(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" />);
+    selectAndEdit(); ask();
+    expect(screen.getByRole("alertdialog").textContent).toContain("Fecha: 2026-11-07. Valor real: 15 USD.");
+    expect(screen.getByRole("alertdialog").textContent).toContain("los OTE y las demás mediciones se conservarán");
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull(); expect(mocks.deleteMeasurement).not.toHaveBeenCalled();
+    expect((screen.getByLabelText("Valor actual del indicador * (USD)") as HTMLInputElement).value).toBe("16");
+    await tick(); expect(mocks.measurement).toHaveBeenCalledOnce();
+  });
+  it.each(["definition", "measurement"] as const)("read-only actors never get trash in %s", mode => {
+    history(); render(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage={false} mode={mode} />);
+    expect(screen.queryByRole("button", { name: /Eliminar medición/ })).toBeNull();
+    expect(mocks.deleteMeasurement).not.toHaveBeenCalled();
+  });
+  it("flushes selected-date pending autosave before delete, clears only that capture and cannot recreate on debounce or close", async () => {
+    history(); const onSaved = vi.fn(), onClose = vi.fn();
+    render(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" onSaved={onSaved} onClose={onClose} />);
+    selectAndEdit(); await tick(400); ask(); confirm(); await tick(0);
+    expect(mocks.measurement).toHaveBeenCalledOnce(); expect(mocks.deleteMeasurement).toHaveBeenCalledWith({ companyId: 1, objectiveId: 12, measurementId: 1 });
+    expect(mocks.measurement.mock.invocationCallOrder[0]).toBeLessThan(mocks.deleteMeasurement.mock.invocationCallOrder[0]);
+    for (const label of ["Fecha de medición *", "Valor actual del indicador * (USD)", "Observación", "Evidencia / Referencia"]) expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe("");
+    expect(mocks.invalidate).toHaveBeenCalledWith({ companyId: 1, objectiveId: 12 });
+    expect(mocks.invalidate.mock.calls.filter(([input]) => input.objectiveId === undefined)).toHaveLength(4);
+    expect(onSaved).toHaveBeenCalledTimes(2);
+    await tick(2000); fireEvent.click(screen.getByRole("button", { name: "Cerrar" })); await tick(0);
+    expect(mocks.measurement).toHaveBeenCalledOnce(); expect(onClose).toHaveBeenCalledOnce();
+  });
+  it("waits for in-flight save and next queued save, disables pending actions and prevents synthetic edits", async () => {
+    history(); let resolve!: () => void;
+    mocks.measurement.mockImplementationOnce(() => new Promise<void>(done => { resolve = done; }));
+    render(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" />);
+    selectAndEdit(); await tick();
+    fireEvent.change(screen.getByLabelText("Valor actual del indicador * (USD)"), { target: { value: "17" } });
+    ask(); confirm(); await tick(0);
+    expect(mocks.deleteMeasurement).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Guardando y eliminando…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Valor actual del indicador * (USD)"), { target: { value: "99" } });
+    await act(async () => resolve()); await tick(0);
+    expect(mocks.measurement).toHaveBeenCalledTimes(2); expect(mocks.measurement.mock.calls[1][0].value).toBe(17);
+    expect(mocks.deleteMeasurement).toHaveBeenCalledOnce();
+    await tick(2000); expect(mocks.measurement).toHaveBeenCalledTimes(2);
+  });
+  it("keeps other-date draft/evidence and its autosave active after deleting a different row", async () => {
+    history(); render(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" />);
+    fireEvent.change(screen.getByLabelText("Fecha de medición *"), { target: { value: "2026-11-05" } });
+    fireEvent.change(screen.getByLabelText("Valor actual del indicador * (USD)"), { target: { value: "13" } });
+    fireEvent.change(screen.getByLabelText("Evidencia / Referencia"), { target: { value: "Otro borrador" } });
+    ask(); confirm(); await tick(0);
+    expect((screen.getByLabelText("Fecha de medición *") as HTMLInputElement).value).toBe("2026-11-05");
+    expect((screen.getByLabelText("Evidencia / Referencia") as HTMLInputElement).value).toBe("Otro borrador");
+    expect(mocks.measurement).toHaveBeenCalledWith(expect.objectContaining({ measurementDate: "2026-11-05", value: 13, evidence: "Otro borrador" }));
+    fireEvent.change(screen.getByLabelText("Valor actual del indicador * (USD)"), { target: { value: "14" } }); await tick();
+    expect(mocks.measurement).toHaveBeenCalledTimes(2); expect(mocks.measurement.mock.calls[1][0].value).toBe(14);
+  });
+  it("keeps row, confirmation and draft on delete error, allows retry without replaying a saved draft", async () => {
+    history(); mocks.deleteMeasurement.mockRejectedValueOnce(new Error("Error sintético al eliminar"));
+    render(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" />);
+    selectAndEdit(); ask(); confirm(); await tick(0);
+    expect(screen.getByRole("alertdialog")).toBeTruthy(); expect(screen.getByRole("alert").textContent).toBe("Error sintético al eliminar");
+    expect(screen.getByRole("table", { name: "Historial de mediciones reales", hidden: true }).textContent).toContain(date);
+    expect((screen.getByLabelText("Valor actual del indicador * (USD)") as HTMLInputElement).value).toBe("16");
+    confirm(); await tick(0); expect(mocks.deleteMeasurement).toHaveBeenCalledTimes(2); expect(mocks.measurement).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+  it("does not delete when flush fails; capture retains draft and normal autosave retry remains available", async () => {
+    history(); mocks.measurement.mockRejectedValueOnce(new Error("Sin conexión"));
+    render(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" />);
+    selectAndEdit(); ask(); confirm(); await tick(0);
+    expect(mocks.deleteMeasurement).not.toHaveBeenCalled(); expect(screen.getByRole("alertdialog").textContent).toContain("Reintenta el autoguardado");
+    expect((screen.getByLabelText("Valor actual del indicador * (USD)") as HTMLInputElement).value).toBe("16");
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" })); await tick(0);
+    ask(); confirm(); await tick(0); expect(mocks.deleteMeasurement).toHaveBeenCalledOnce();
+  });
+  it("refetch preserves surviving rows and final deletion shows missing result, never fabricated zero", async () => {
+    history(); const survivor = { ...mocks.detail!.measurements[1] };
+    const view = render(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" />);
+    ask(); confirm(); await tick(0);
+    mocks.detail = { objective: { ...objective(), latestMeasurement: survivor, percent: 20, measurementStatus: "measured" }, measurements: [survivor] };
+    view.rerender(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" />);
+    const table = screen.getByRole("table", { name: "Historial de mediciones reales" });
+    expect(table.textContent).toContain("Sobrevive intacta"); expect(table.textContent).toContain("Referencia intacta"); expect(table.textContent).not.toContain(date);
+    fireEvent.click(screen.getByRole("button", { name: /Eliminar medición del 2026-11-06/ })); confirm(); await tick(0);
+    mocks.detail = { objective: objective(), measurements: [] }; view.rerender(<StrategicObjectiveDetail companyId={1} objectiveId={12} canManage mode="measurement" />);
+    expect(screen.getByText(/Sin mediciones\. No se asigna 0/)).toBeTruthy();
+    const result = screen.getByRole("table", { name: "Doble lectura del indicador" });
+    expect(within(result).getByRole("row", { name: "Resultado actual —" })).toBeTruthy();
+    expect(within(result).getByRole("row", { name: "Avance hacia la meta —" })).toBeTruthy(); expect(within(result).queryByText("0,00 %")).toBeNull();
+    expect(mocks.update).not.toHaveBeenCalled(); expect(mocks.config).not.toHaveBeenCalled();
+  });
+});
 
 describe("Strategic measurement UI", () => {
   it("reads definition without writing, preserves legacy texts and hides measurements/results", async () => {

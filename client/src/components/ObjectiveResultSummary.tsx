@@ -5,8 +5,9 @@ import {
 } from '@shared/objectiveResultMetrics';
 import { tolerableImprovementExplanation, tolerableMarginStatusLabel } from '@shared/tolerableMargin';
 
-type Props = { metrics: ObjectiveResultMetrics; unit?: string; title?: string; variant?: 'light' | 'dark'; compact?: boolean };
-export function ObjectiveResultSummary({ metrics, unit = '', title = 'Resultado del objetivo', variant = 'light', compact = false }: Props) {
+type Props = { metrics: ObjectiveResultMetrics; unit?: string; title?: string; variant?: 'light' | 'dark'; compact?: boolean; layout?: 'vertical' | 'horizontal' };
+export function ObjectiveResultSummary({ metrics, unit = '', title = 'Resultado del objetivo', variant = 'light', compact = false, layout = 'vertical' }: Props) {
+  const horizontal = layout === 'horizontal';
   const dark = variant === 'dark', tolerance = metrics.tolerance;
   const main = dark ? 'text-white' : 'text-slate-800';
   const secondary = dark ? 'text-green-100' : 'text-slate-500';
@@ -37,10 +38,10 @@ export function ObjectiveResultSummary({ metrics, unit = '', title = 'Resultado 
   ];
   return <div className={`min-w-0 space-y-3 ${main}`} role="group" aria-label={title}>
     <h3 className={`text-sm font-bold ${secondary}`}>{title}</h3>
-    <dl className={compact ? 'space-y-1.5' : 'space-y-2'}>
-      {rows.map(row => <div key={row.label} className={`flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b pb-2 ${dark ? 'border-green-700' : 'border-slate-100'}`}>
-        <dt className={`min-w-0 text-xs ${secondary}`} title={row.help}>{row.label}</dt>
-        <dd className={`max-w-full break-words text-right font-semibold ${row.current ? compact ? 'text-lg' : 'text-2xl' : row.emphasis ? 'text-lg' : 'text-sm'} ${row.tone || main}`} title={row.help}>{row.value}</dd>
+    <dl className={horizontal ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3' : compact ? 'space-y-1.5' : 'space-y-2'}>
+      {rows.map(row => <div key={row.label} className={`${horizontal ? 'min-w-0 flex flex-col justify-between gap-1' : 'flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'} border-b pb-2 ${dark ? 'border-green-700' : 'border-slate-100'}`}>
+        <dt className={`min-w-0 ${horizontal ? 'break-words ' : ''}text-xs ${secondary}`} title={row.help}>{row.label}</dt>
+        <dd className={`max-w-full break-words ${horizontal ? 'text-left' : 'text-right'} font-semibold ${row.current ? compact ? 'text-lg' : 'text-2xl' : row.emphasis ? 'text-lg' : 'text-sm'} ${row.tone || main}`} title={row.help}>{row.value}</dd>
       </div>)}
     </dl>
     {!tolerance && <p className={`text-xs ${trendColor}`}>{objectiveTrendLabel(metrics)}</p>}
