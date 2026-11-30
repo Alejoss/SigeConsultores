@@ -3,6 +3,7 @@ import { getTableName } from "drizzle-orm";
 import { MySqlDialect, getTableConfig } from "drizzle-orm/mysql-core";
 import {
   companyManagementAccess,
+  companyTeamModuleAccess,
   strategicObjectives,
   strategicObjectiveMeasurementConfigs,
   strategicObjectiveMeasurements,
@@ -34,6 +35,7 @@ vi.mock("../../_core/teamAccessPolicy", async importOriginal => {
       const policy = leader ? actual.buildTeamAccessPolicy({
         companyId: leader.companyId, accountId: leader.processLeaderId, ownProcessId: leader.processId,
         companyProcessIds: [leader.processId],
+        moduleGrants: mock.tables[tableName(companyTeamModuleAccess)].filter(row => row.accountId === leader.processLeaderId && row.companyId === leader.companyId) as any,
         coordinator: mock.tables[tableName(companyManagementAccess)].some(row =>
           row.accountId === leader.processLeaderId && row.companyId === leader.companyId && row.accessLevel === "coordinator"),
       }) : undefined;
@@ -58,6 +60,7 @@ function createMockDb() {
     [tableName(strategicObjectiveMeasurementConfigs)]: [],
     [tableName(strategicObjectiveMeasurements)]: [],
     [tableName(companyManagementAccess)]: [],
+    [tableName(companyTeamModuleAccess)]: [],
   };
   const locks: string[] = [];
   const writes: { table: string; kind: string; values: Row }[] = [];
@@ -351,6 +354,76 @@ describe("Strategic objective measurement: calculation writes and history", () =
     expect(rows(strategicObjectiveMeasurementConfigs)).toHaveLength(0);
     expect(rows(strategicObjectiveMeasurements)).toHaveLength(0);
     expect(mock.locks).toEqual([tableName(strategicObjectives)]);
+  });
+});
+
+describe("Strategic objective measurement: individual deletion", () => {
+  it.each(["admin", "manager", "coordinator"] as const)("allows %s and locks the same parent as saves", async role => {
+    if (role === "coordinator") rows(companyManagementAccess).push({ companyId: 1, accountId: 20, accessLevel: "coordinator" });
+    configure(); measure();
+    await expect(caller(role).deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId: 1 })).resolves.toEqual({ success: true });
+    expect(mock.db.transaction).toHaveBeenCalledOnce();
+    expect(mock.locks).toEqual([tableName(strategicObjectives)]);
+    expect(mock.writes).toEqual([{ table: tableName(strategicObjectiveMeasurements), kind: "delete", values: {} }]);
+  });
+  it.each(["chief", "user"] as const)("rejects %s before any write", async role => {
+    measure();
+    await expect(caller(role).deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(rows(strategicObjectiveMeasurements)).toHaveLength(1); expect(mock.writes).toEqual([]);
+  });
+  it("explicit strategy none overrides Coordinator write", async () => {
+    rows(companyManagementAccess).push({ companyId: 1, accountId: 20, accessLevel: "coordinator" });
+    rows(companyTeamModuleAccess).push({ companyId: 1, accountId: 20, module: "strategy", accessLevel: "none" });
+    measure();
+    await expect(caller("coordinator").deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mock.writes).toEqual([]);
+  });
+  it.each([
+    { companyId: 2, objectiveId: 1, measurementId: 1 },
+    { companyId: 1, objectiveId: 2, measurementId: 1 },
+    { companyId: 1, objectiveId: 1, measurementId: 999 },
+  ])("rejects mismatched company/OE/ID $companyId/$objectiveId/$measurementId", async input => {
+    measure();
+    await expect(caller("admin").deleteMeasurement(input)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(rows(strategicObjectiveMeasurements)).toHaveLength(1); expect(mock.writes).toEqual([]);
+  });
+  it("does not accept an existing ID from another objective or company", async () => {
+    measure({ id: 2, objectiveId: 2 }); measure({ id: 3, companyId: 2 });
+    for (const measurementId of [2, 3]) await expect(caller().deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(rows(strategicObjectiveMeasurements)).toHaveLength(2); expect(mock.writes).toEqual([]);
+    await expect(caller().deleteMeasurement({ companyId: 2, objectiveId: 1, measurementId: 3 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+  it("deletes just the latest row; preserves survivors byte-for-byte, OE and config", async () => {
+    configure();
+    measure({ id: 99, measurementDate: "2024-01-01", value: 15, percent: 25, definitionSnapshot: "old snapshot" });
+    measure({ id: 2, measurementDate: "2025-01-01", value: 25, percent: 75, definitionSnapshot: "survivor snapshot" });
+    measure({ id: 3, measurementDate: "2025-02-01", value: 30, percent: 100 });
+    const survivors = structuredClone(rows(strategicObjectiveMeasurements).slice(0, 2));
+    const parent = structuredClone(rows(strategicObjectives)); const config = structuredClone(rows(strategicObjectiveMeasurementConfigs));
+    await caller().deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId: 3 });
+    expect(rows(strategicObjectiveMeasurements)).toEqual(survivors);
+    expect(rows(strategicObjectives)).toEqual(parent); expect(rows(strategicObjectiveMeasurementConfigs)).toEqual(config);
+    expect((await caller().getMeasurementDetail({ companyId: 1, objectiveId: 1 })).objective).toMatchObject({ latestMeasurement: { id: 2 }, percent: 75 });
+    expect((await caller().list({ companyId: 1 }))[0].latestMeasurement?.id).toBe(2);
+    expect((await caller().getMeasurementOverview({ companyId: 1 })).globalPercent).toBe(75);
+  });
+  it("deleting an older row leaves latest untouched and deleting the last row gives null, never zero", async () => {
+    configure(); measure({ id: 1 }); measure({ id: 2, measurementDate: "2025-02-01", value: 0, percent: 0 });
+    await caller().deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId: 1 });
+    expect((await caller().list({ companyId: 1 }))[0]).toMatchObject({ percent: 0, latestMeasurement: { id: 2, value: 0 } });
+    await caller().deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId: 2 });
+    expect(await caller().getMeasurementDetail({ companyId: 1, objectiveId: 1 })).toMatchObject({ objective: { percent: null, latestMeasurement: null, measurementStatus: "unmeasured" }, measurements: [] });
+    expect(await caller().getMeasurementOverview({ companyId: 1 })).toMatchObject({ globalPercent: null, status: "incomplete_measurements", measuredCount: 0 });
+    expect((await caller().list({ companyId: 1 }))[0].percent).toBeNull();
+    expect(rows(strategicObjectives)).toHaveLength(1); expect(rows(strategicObjectiveMeasurementConfigs)).toHaveLength(1);
+  });
+  it("rolls back an error and leaves the exact row available to retry", async () => {
+    measure(); const before = structuredClone(rows(strategicObjectiveMeasurements));
+    mock.db.delete.mockImplementationOnce(() => ({ where: async () => { rows(strategicObjectiveMeasurements).splice(0); throw new Error("Synthetic delete failure"); } }));
+    await expect(caller().deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId: 1 })).rejects.toThrow("Synthetic delete failure");
+    expect(rows(strategicObjectiveMeasurements)).toEqual(before);
+    await caller().deleteMeasurement({ companyId: 1, objectiveId: 1, measurementId: 1 });
+    expect(rows(strategicObjectiveMeasurements)).toEqual([]);
   });
 });
 

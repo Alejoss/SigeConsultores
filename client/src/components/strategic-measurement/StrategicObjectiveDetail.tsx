@@ -4,7 +4,8 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2 } from "lucide-react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Loader2, Trash2 } from "lucide-react";
 import { useStrategicAutosave } from "@/hooks/useStrategicAutosave";
 import { emptyStrategicMeasurementConfig, isStrategicMeasurementConfigured, type StrategicMeasuredObjective, type StrategicMeasurementConfig, type StrategicMeasurement } from "@shared/strategicObjectiveMeasurement";
 import { configToDraft, draftToConfig, configDraftError, isCalendarDate, localToday, StrategicConfigFields, StrategicDefinitionFields, type StrategicConfigDraft, type StrategicDefinitionDraft } from "./StrategicMeasurementFields";
@@ -78,15 +79,21 @@ function ConfigEditor({ companyId, objective, canManage, onSaved, registry }: { 
 
 type MeasurementDraft = { measurementDate: string; value: string; observation: string; evidence: string };
 type MeasurementInput = Omit<MeasurementDraft, "value"> & { value: number };
+type MeasurementCaptureHandle = { deleteAfterFlush: (measurementDate: string, remove: () => Promise<unknown>) => Promise<void> };
+const emptyMeasurementDraft = (): MeasurementDraft => ({ measurementDate: "", value: "", observation: "", evidence: "" });
 export function measurementDraftError(draft: MeasurementDraft): string | null {
   if (!isCalendarDate(draft.measurementDate)) return "Completa una fecha válida de medición.";
   if (draft.measurementDate > localToday()) return "La fecha de medición no puede ser futura.";
   if (!draft.value.trim() || !Number.isFinite(Number(draft.value))) return "Ingresa un valor real finito (0 es un valor válido).";
   return null;
 }
-function MeasurementCapture({ companyId, objective, measurements, onSaved, registry }: { companyId: number; objective: StrategicMeasuredObjective; measurements: StrategicMeasurement[]; onSaved: () => void; registry: SaveRegistry }) {
-  const [draft, setDraft] = useState<MeasurementDraft>({ measurementDate: "", value: "", observation: "", evidence: "" });
+function MeasurementCapture({ companyId, objective, measurements, onSaved, registry, captureRef }: { companyId: number; objective: StrategicMeasuredObjective; measurements: StrategicMeasurement[]; onSaved: () => void; registry: SaveRegistry; captureRef: Ref<MeasurementCaptureHandle> }) {
+  const [draft, setDraft] = useState<MeasurementDraft>(emptyMeasurementDraft);
   const [touched, setTouched] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deletionLock = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const configured = isStrategicMeasurementConfigured(objective.measurementConfig);
   const mutation = trpc.strategicObjectives.saveMeasurement.useMutation();
   const autosave = useStrategicAutosave<MeasurementInput>(async input => {
@@ -94,8 +101,33 @@ function MeasurementCapture({ companyId, objective, measurements, onSaved, regis
     onSaved();
   });
   useSaveRegistration(registry, "measurement", autosave.flush);
-  useAnnualExitGuard(() => !touched || (configured && !measurementDraftError(draft)));
+  useAnnualExitGuard(() => !deletionLock.current && (!touched || (configured && !measurementDraftError(draft))));
+  useImperativeHandle(captureRef, () => ({
+    async deleteAfterFlush(measurementDate, remove) {
+      if (deletionLock.current) throw new Error("Ya hay una eliminación en curso.");
+      // Block edits synchronously, drain debounce AND in-flight writes before deleting.
+      // Unmount/annual-navigation flushes cannot replay the selected date afterward.
+      deletionLock.current = true;
+      setDeleting(true);
+      try {
+        if (!await autosave.flush()) throw new Error("No se pudieron guardar los cambios pendientes. Reintenta el autoguardado antes de eliminar.");
+        await remove();
+        if (draftRef.current.measurementDate === measurementDate) {
+          autosave.schedule(null);
+          const empty = emptyMeasurementDraft();
+          draftRef.current = empty;
+          setDraft(empty);
+          setTouched(false);
+        }
+        // A draft for any other date survives; autosave is never disabled globally.
+      } finally {
+        deletionLock.current = false;
+        setDeleting(false);
+      }
+    },
+  }), [autosave.flush, autosave.schedule]);
   function change(key: keyof MeasurementDraft, value: string) {
+    if (deletionLock.current) return;
     let next = { ...draft, [key]: value };
     if (key === "measurementDate") {
       const existing = measurements.find(row => row.measurementDate === value);
@@ -116,7 +148,7 @@ function MeasurementCapture({ companyId, objective, measurements, onSaved, regis
     <h3 className="font-semibold text-slate-800">Registrar valor real</h3>
     <p className="text-xs text-slate-500">Los campos válidos se guardan automáticamente. La misma fecha actualiza su registro; otra fecha agrega un punto al historial.</p>
     {!configured && <p className="text-sm text-amber-700">Completa primero el indicador en Estrategia → Objetivos Estratégicos; después podrás registrar su valor real aquí.</p>}
-    <fieldset disabled={!configured} className="space-y-4 disabled:opacity-60">
+    <fieldset disabled={!configured || deleting} className="space-y-4 disabled:opacity-60">
       <div className="grid gap-4 md:grid-cols-2">
         <label className="block text-sm font-medium space-y-1.5"><span>Fecha de medición *</span><Input type="date" max={localToday()} value={draft.measurementDate} onChange={e => change("measurementDate", e.target.value)} /></label>
         <label className="block text-sm font-medium space-y-1.5"><span>Valor actual del indicador *{objective.measurementConfig?.unit ? ` (${objective.measurementConfig.unit})` : ""}</span><Input type="number" step="any" value={draft.value} onChange={e => change("value", e.target.value)} /></label>
@@ -158,20 +190,45 @@ function StrategicObjectiveResultPanel({ objective }: { objective: StrategicMeas
   </section>;
 }
 
-export function StrategicMeasurementHistory({ measurements, unit }: { measurements: StrategicMeasurement[]; unit: string }) {
+export function StrategicMeasurementHistory({ measurements, unit, onDelete }: { measurements: StrategicMeasurement[]; unit: string; onDelete?: (row: StrategicMeasurement) => Promise<void> }) {
+  const [selected, setSelected] = useState<StrategicMeasurement | null>(null);
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const rows = [...measurements].sort((a, b) => b.measurementDate.localeCompare(a.measurementDate) || b.id - a.id);
   return <section className="space-y-3 border-t pt-5">
     <h3 className="font-semibold text-slate-800">Historial de mediciones reales</h3>
     {rows.length === 0 ? <p className="text-sm text-slate-500">Sin mediciones. No se asigna 0 % por falta de datos.</p> : <div className="overflow-x-auto"><table className="w-full text-sm text-left" aria-label="Historial de mediciones reales">
-      <thead><tr className="border-b text-slate-500"><th className="p-2">Fecha</th><th className="p-2">Valor real</th><th className="p-2">Avance registrado</th><th className="p-2">Observación</th><th className="p-2">Evidencia / Referencia</th></tr></thead>
-      <tbody>{rows.map(row => <tr key={row.id} className="border-b"><td className="p-2 whitespace-nowrap">{row.measurementDate}</td><td className="p-2">{formatObjectiveValue(row.value)} {unit}</td><td className="p-2">{formatObjectivePercent(row.percent)}</td><td className="p-2 whitespace-pre-wrap break-words">{row.observation || "—"}</td><td className="p-2 whitespace-pre-wrap break-words">{row.evidence || "—"}</td></tr>)}</tbody>
+      <thead><tr className="border-b text-slate-500"><th className="p-2">Fecha</th><th className="p-2">Valor real</th><th className="p-2">Avance registrado</th><th className="p-2">Observación</th><th className="p-2">Evidencia / Referencia</th>{onDelete && <th className="p-2">Acciones</th>}</tr></thead>
+      <tbody>{rows.map(row => <tr key={row.id} className="border-b"><td className="p-2 whitespace-nowrap">{row.measurementDate}</td><td className="p-2">{formatObjectiveValue(row.value)} {unit}</td><td className="p-2">{formatObjectivePercent(row.percent)}</td><td className="p-2 whitespace-pre-wrap break-words">{row.observation || "—"}</td><td className="p-2 whitespace-pre-wrap break-words">{row.evidence || "—"}</td>{onDelete && <td className="p-2"><Button type="button" variant="ghost" size="icon" className="text-red-700 hover:text-red-800" disabled={pending} aria-label={`Eliminar medición del ${row.measurementDate} con valor ${formatObjectiveValue(row.value)} ${unit}`} onClick={() => { setDeleteError(null); setSelected(row); }}><Trash2 className="h-4 w-4" /></Button></td>}</tr>)}</tbody>
     </table></div>}
     {rows.length > 0 && <p className="text-xs text-slate-500">El avance registrado conserva el porcentaje histórico original, acotado entre 0 % y 100 %. No se recalcula con la definición actual ni representa la variación respecto al inicio.</p>}
+    <AlertDialog open={selected !== null} onOpenChange={open => { if (!open && !pendingRef.current) { setSelected(null); setDeleteError(null); } }}>
+      <AlertDialogContent>
+        <AlertDialogHeader><AlertDialogTitle>¿Eliminar esta medición?</AlertDialogTitle><AlertDialogDescription>{selected && <>Fecha: {selected.measurementDate}. Valor real: {formatObjectiveValue(selected.value)} {unit}. </>}Se eliminará solo este registro. El objetivo, su indicador, los OTE y las demás mediciones se conservarán. Esta acción no se puede deshacer.</AlertDialogDescription></AlertDialogHeader>
+        {deleteError && <p role="alert" className="text-sm text-red-700">{deleteError}</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending}>Cancelar</AlertDialogCancel>
+          <AlertDialogAction disabled={pending} onClick={async event => {
+            event.preventDefault();
+            if (!selected || !onDelete || pendingRef.current) return;
+            pendingRef.current = true;
+            setPending(true);
+            setDeleteError(null);
+            try { await onDelete(selected); setSelected(null); }
+            catch (cause) { setDeleteError(cause instanceof Error ? cause.message : "No se pudo eliminar la medición. Reintenta."); }
+            finally { pendingRef.current = false; setPending(false); }
+          }}>{pending ? "Guardando y eliminando…" : "Eliminar medición"}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </section>;
 }
 
 export function StrategicObjectiveDetail({ companyId, objectiveId, canManage, mode, onClose, onSaved, detailRef }: { companyId: number; objectiveId: number; canManage: boolean; mode: "definition" | "measurement"; onClose?: () => void; onSaved?: () => void; detailRef?: Ref<StrategicObjectiveDetailHandle> }) {
   const registry: SaveRegistry = useRef({});
+  const captureRef = useRef<MeasurementCaptureHandle>(null);
+  const [deleting, setDeleting] = useState(false);
   const [closing, setClosing] = useState(false);
   const flush = useCallback(async () => {
     setClosing(true);
@@ -182,6 +239,7 @@ export function StrategicObjectiveDetail({ companyId, objectiveId, canManage, mo
   useImperativeHandle(detailRef, () => ({ flush }), [flush]);
   const query = trpc.strategicObjectives.getMeasurementDetail.useQuery({ companyId, objectiveId }, { enabled: companyId > 0 });
   const utils = trpc.useUtils();
+  const deleteMutation = trpc.strategicObjectives.deleteMeasurement.useMutation();
   function saved() {
     void utils.strategicObjectives.getMeasurementDetail.invalidate({ companyId, objectiveId });
     void utils.strategicObjectives.getMeasurementOverview.invalidate({ companyId });
@@ -192,13 +250,20 @@ export function StrategicObjectiveDetail({ companyId, objectiveId, canManage, mo
   if (query.error || !query.data) return <div className="p-4 text-red-700" role="alert">No se pudo cargar el detalle. <Button variant="outline" onClick={() => void query.refetch()}>Reintentar</Button></div>;
   const { objective, measurements } = query.data;
   return <div className="w-full space-y-5 rounded-xl border border-blue-200 bg-white p-5" key={objectiveId}>
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-lg text-slate-800">{objective.name}</h2>{mode === "measurement" && objective.latestMeasurement && <p className="text-sm text-slate-500">Última medición: {objective.latestMeasurement.measurementDate}{objective.measurementStatus === "pending_configuration" ? " · Pendiente de configuración" : ""}</p>}</div>{onClose && <Button variant="outline" disabled={closing} onClick={async () => { if (await flush()) onClose(); }}>{closing ? "Guardando…" : "Cerrar"}</Button>}</div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold text-lg text-slate-800">{objective.name}</h2>{mode === "measurement" && objective.latestMeasurement && <p className="text-sm text-slate-500">Última medición: {objective.latestMeasurement.measurementDate}{objective.measurementStatus === "pending_configuration" ? " · Pendiente de configuración" : ""}</p>}</div>{onClose && <Button variant="outline" disabled={closing || deleting} onClick={async () => { if (await flush()) onClose(); }}>{closing ? "Guardando…" : "Cerrar"}</Button>}</div>
     <p className="text-xs text-slate-500">{mode === "definition" ? "Aquí se define el objetivo y su indicador. Las mediciones y su historial se consultan en Desempeño → Objetivos Estratégicos." : "La definición y el indicador vienen de Estrategia y aquí son solo de lectura. En Desempeño se registran los resultados reales."}</p>
     {canManage && <p className="text-xs text-slate-500">{mode === "definition" ? "Autoguardado activo para la definición y el indicador." : "Autoguardado activo solo para las mediciones: fecha, valor real, observación y evidencia."}</p>}
     {mode === "measurement" && <StrategicObjectiveResultPanel objective={objective} />}
     <DefinitionEditor registry={registry} objective={objective} canManage={canManage && mode === "definition"} onSaved={saved} />
     <ConfigEditor registry={registry} companyId={companyId} objective={objective} canManage={canManage && mode === "definition"} onSaved={saved} />
-    {mode === "measurement" && canManage && <MeasurementCapture registry={registry} companyId={companyId} objective={objective} measurements={measurements} onSaved={saved} />}
-    {mode === "measurement" && <StrategicMeasurementHistory measurements={measurements} unit={objective.measurementConfig?.unit ?? ""} />}
+    {mode === "measurement" && canManage && <MeasurementCapture captureRef={captureRef} registry={registry} companyId={companyId} objective={objective} measurements={measurements} onSaved={saved} />}
+    {mode === "measurement" && <StrategicMeasurementHistory measurements={measurements} unit={objective.measurementConfig?.unit ?? ""} onDelete={canManage ? async row => {
+      if (!captureRef.current) throw new Error("La captura no está disponible. Reintenta.");
+      setDeleting(true);
+      try {
+        await captureRef.current.deleteAfterFlush(row.measurementDate, () => deleteMutation.mutateAsync({ companyId, objectiveId, measurementId: row.id }));
+        saved();
+      } finally { setDeleting(false); }
+    } : undefined} />}
   </div>;
 }

@@ -220,6 +220,27 @@ export const strategicObjectivesRouter = router({
       });
     }),
 
+  deleteMeasurement: companyManagementProcedure
+    .input(z.object({ companyId: idSchema, objectiveId: idSchema, measurementId: idSchema }))
+    .mutation(async ({ input }) => {
+      const db = await requireDb();
+      return db.transaction(async tx => {
+        // Serialize with saveMeasurement/config on the parent in the selected annual scope.
+        await lockObjective(tx, input.objectiveId, input.companyId);
+        const exactMeasurement = and(
+          eq(strategicObjectiveMeasurements.companyId, input.companyId),
+          eq(strategicObjectiveMeasurements.objectiveId, input.objectiveId),
+          eq(strategicObjectiveMeasurements.id, input.measurementId),
+        );
+        const [measurement] = await tx.select().from(strategicObjectiveMeasurements)
+          .where(exactMeasurement).limit(1);
+        if (!measurement) throw new TRPCError({ code: "NOT_FOUND", message: "Medición no encontrada en este objetivo y empresa." });
+        await tx.delete(strategicObjectiveMeasurements).where(exactMeasurement);
+        // Latest/result are derived by the reads from surviving dates, never a stored zero.
+        return { success: true };
+      });
+    }),
+
   getMeasurementOverview: companyReadProcedure
     .input(z.object({ companyId: idSchema }))
     .query(async ({ input }): Promise<StrategicMeasurementOverview> => {
