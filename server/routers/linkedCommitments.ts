@@ -18,7 +18,7 @@ import {
 } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { refreshProgramMetrics } from "./managementPrograms";
-import { synchronizeOperationalFindingSummary } from "../lib/operationalFindings";
+import { findAdditionalFindingTask, findingTaskSourceSubId, synchronizeOperationalFindingClosure } from "../lib/operationalFindings";
 import { storageDelete, storageGet } from "../storage";
 import type { TrpcContext } from "../_core/context";
 import { companyProcedure, router } from "../_core/trpc";
@@ -135,8 +135,12 @@ async function resolveSource(
   db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
   companyId: number,
   sourceType: ResolvedSource["sourceType"],
-  sourceId: number
+  sourceId: number,
+  taskId?: number
 ): Promise<ResolvedSource> {
+  if (taskId !== undefined && sourceType !== "audit_finding" && sourceType !== "inspection_finding") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "taskId solo aplica a hallazgos de auditoría o inspección." });
+  }
   if (sourceType === "checklist_action") {
     const [action] = await db
       .select()
@@ -275,6 +279,7 @@ async function resolveSource(
         code: "NOT_FOUND",
         message: "El hallazgo de origen no existe en esta empresa.",
       });
+    const task = taskId === undefined ? finding : await findAdditionalFindingTask(db, companyId, finding.id, taskId);
     const classification = {
       major_nc: "No conformidad mayor",
       minor_nc: "No conformidad menor",
@@ -284,12 +289,12 @@ async function resolveSource(
     return {
       sourceType,
       sourceId: finding.id,
-      sourceSubId: finding.id,
+      sourceSubId: findingTaskSourceSubId(finding.id, taskId),
       kind: "action",
-      title: finding.closureTask.slice(0, 500),
+      title: task.closureTask.slice(0, 500),
       description: `${classification} — ${finding.finding}`,
-      dueDate: dateValue(finding.targetDate),
-      referenceResponsible: finding.referenceResponsible,
+      dueDate: dateValue(task.targetDate),
+      referenceResponsible: task.referenceResponsible,
     };
   }
 
@@ -501,30 +506,8 @@ async function synchronizeSource(
   }
 
   if (sourceType === "audit_finding" || sourceType === "inspection_finding") {
-    const findingSourceType =
-      sourceType === "audit_finding" ? "audit" : "inspection";
-    await db
-      .update(operationalFindings)
-      .set({ completed, completedAt: completed ? new Date() : null })
-      .where(
-        and(
-          eq(operationalFindings.id, sourceId),
-          eq(operationalFindings.companyId, companyId),
-          eq(operationalFindings.sourceType, findingSourceType)
-        )
-      );
-    const [finding] = await db
-      .select({ sourceId: operationalFindings.sourceId })
-      .from(operationalFindings)
-      .where(eq(operationalFindings.id, sourceId))
-      .limit(1);
-    if (finding)
-      await synchronizeOperationalFindingSummary(
-        db,
-        companyId,
-        findingSourceType,
-        finding.sourceId
-      );
+    const findingSourceType = sourceType === "audit_finding" ? "audit" : "inspection";
+    await synchronizeOperationalFindingClosure(db, companyId, sourceId, findingSourceType);
     return {
       completed,
       total: links.length,
@@ -840,6 +823,7 @@ export const linkedCommitmentsRouter = router({
           "change_action",
         ]),
         sourceId: z.number().int().positive(),
+        taskId: z.number().int().positive().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -854,7 +838,8 @@ export const linkedCommitmentsRouter = router({
         db,
         input.companyId,
         input.sourceType,
-        input.sourceId
+        input.sourceId,
+        input.taskId
       );
       const links = await getSourceLinks(
         db,
@@ -887,6 +872,7 @@ export const linkedCommitmentsRouter = router({
           "change_action",
         ]),
         sourceId: z.number().int().positive(),
+        taskId: z.number().int().positive().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -901,7 +887,8 @@ export const linkedCommitmentsRouter = router({
         db,
         input.companyId,
         input.sourceType,
-        input.sourceId
+        input.sourceId,
+        input.taskId
       );
       const links = await getSourceLinks(
         db,
@@ -970,6 +957,7 @@ export const linkedCommitmentsRouter = router({
           "change_action",
         ]),
         sourceId: z.number().int().positive(),
+        taskId: z.number().int().positive().optional(),
         processIds: z.array(z.number().int().positive()).min(1).max(100),
       })
     )
@@ -985,7 +973,8 @@ export const linkedCommitmentsRouter = router({
         db,
         input.companyId,
         input.sourceType,
-        input.sourceId
+        input.sourceId,
+        input.taskId
       );
       const processIds = Array.from(new Set(input.processIds));
       for (const processId of processIds)

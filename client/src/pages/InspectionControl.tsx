@@ -176,7 +176,7 @@ export default function InspectionControl() {
 
   return (
     <DashboardLayout>
-      <div className="max-w-full px-4 py-8">
+      <div className="max-w-full px-0 py-8 sm:px-4">
         {/* Header */}
         <div className="flex items-center gap-3 mb-6">
           <Button variant="outline" size="sm" onClick={() => setLocation(`/audits-inspections?companyId=${companyId}`)}>
@@ -193,7 +193,7 @@ export default function InspectionControl() {
           <div className="flex items-center gap-2 text-slate-500"><Loader2 className="animate-spin" size={18} /> Cargando...</div>
         ) : (
           <Card className="border-2 border-blue-100">
-            <CardContent className="pt-4 pb-4 overflow-x-auto">
+            <CardContent className="px-2 pt-4 pb-4 overflow-x-auto sm:px-6" style={{ containerType: "inline-size" }}>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-blue-700 font-semibold text-xs uppercase">

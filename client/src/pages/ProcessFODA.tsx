@@ -8,7 +8,8 @@ import { ArrowLeft, Plus, Trash2, AlertCircle, Download, Check } from 'lucide-re
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { exportFODAToPDF } from "@/lib/exportFODAToPDF";
-import { getProcessIdFromSession } from "@/lib/sessionScope";
+import { getCompanyIdFromSession, getProcessIdFromSession } from "@/lib/sessionScope";
+import { getProcessCharacterizationHref } from "@/lib/processQuickNavigation";
 import { ActivePlanningCycleBadge } from "@/components/ActivePlanningCycleBadge";
 import { parseStoredFodaArray } from "@shared/fodaStoredJson";
 
@@ -223,7 +224,7 @@ export default function ProcessFODA() {
     returningRef.current = true;
     setIsReturning(true);
     try {
-      if (await flushSave() && mountedRef.current) setLocation("/process-characterization");
+      if (await flushSave() && mountedRef.current) setLocation(getProcessCharacterizationHref(processId, processData?.companyId ?? getCompanyIdFromSession()));
     } finally {
       returningRef.current = false;
       if (mountedRef.current) setIsReturning(false);
@@ -270,7 +271,7 @@ export default function ProcessFODA() {
             </div>
             <Button
               className="w-full mt-4"
-              onClick={() => setLocation("/process-characterization")}
+              onClick={() => setLocation(getProcessCharacterizationHref(processId, getCompanyIdFromSession()))}
             >
               Ir a Caracterización de Procesos
             </Button>

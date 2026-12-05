@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link2, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
@@ -17,17 +17,28 @@ export function ProcessLinkDialog({
   companyId,
   sourceType,
   sourceId,
+  taskId,
   title,
   onClose,
   onLinked,
+  canManage = true,
 }: {
   companyId: number;
   sourceType: LinkableSourceType;
   sourceId: number;
+  taskId?: number;
   title: string;
   onClose: () => void;
-  onLinked: () => void;
+  onLinked: () => void | Promise<unknown>;
+  canManage?: boolean;
 }) {
+  const utils = trpc.useUtils();
+  const sourceInput = { companyId, sourceType, sourceId, ...(taskId === undefined ? {} : { taskId }) };
+  const [saving, setSaving] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const savingRef = useRef(false);
+  // A successful write must never be repeated if a subsequent refresh fails.
+  const linkedResult = useRef<{ created: number } | null>(null);
   const isComplianceSource = sourceType === "company_compliance";
   const complianceTargets =
     trpc.linkedCommitments.listAssignableComplianceProcesses.useQuery(
@@ -58,24 +69,41 @@ export function ProcessLinkDialog({
       : mapProcesses;
   const { isLoading, error } = targets;
   const processes = error ? [] : targets.data || [];
-  const progress = trpc.linkedCommitments.listSourceProgress.useQuery({
-    companyId,
-    sourceType,
-    sourceId,
-  });
+  const progress = trpc.linkedCommitments.listSourceProgress.useQuery(sourceInput);
   const [selected, setSelected] = useState<Record<number, boolean>>({});
-  const createLinks = trpc.linkedCommitments.createLinks.useMutation({
-    onSuccess: result => {
-      onLinked();
+  const createLinks = trpc.linkedCommitments.createLinks.useMutation();
+  const saveLinks = async () => {
+    if (!canManage || savingRef.current || (!linkedResult.current && (!selectedIds.length || isLoading || error || progress.isLoading || progress.error))) return;
+    savingRef.current = true;
+    setSaving(true);
+    setRefreshError(null);
+    try {
+      if (!linkedResult.current) linkedResult.current = await createLinks.mutateAsync({ ...sourceInput, processIds: selectedIds });
+      const result = linkedResult.current;
+      await Promise.all([
+        utils.linkedCommitments.listSourceProgress.invalidate(sourceInput),
+        utils.linkedCommitments.listSourceEvidence.invalidate(sourceInput),
+        ...(findingSourceType ? [
+          utils.operationalFindings.listTasks.invalidate({ companyId, findingId: sourceId }),
+          utils.operationalFindings.list.invalidate({ companyId }),
+        ] : []),
+      ]);
+      await onLinked();
       toast.success(
         result.created
           ? `${result.created} compromiso(s) vinculado(s) correctamente.`
           : "Los procesos seleccionados ya tenían este compromiso vinculado."
       );
       onClose();
-    },
-    onError: error => toast.error(error.message),
-  });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "No se pudieron actualizar los vínculos.";
+      if (linkedResult.current) setRefreshError(`El vínculo se guardó, pero no se pudo actualizar la vista. ${message}`);
+      toast.error(message);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
   const existingIds = new Set(progress.data?.processIds || []);
   const selectedIds = Object.entries(selected)
     .filter(([, value]) => value)
@@ -96,7 +124,7 @@ export function ProcessLinkDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <Card className="w-full max-w-2xl shadow-xl">
+      <Card role="dialog" aria-modal="true" aria-label="Vincular a procesos" className="max-h-[90vh] w-full max-w-2xl overflow-auto shadow-xl">
         <CardContent className="p-6">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -115,10 +143,12 @@ export function ProcessLinkDialog({
                 </p>
               )}
             </div>
-            <Button size="sm" variant="ghost" onClick={onClose}>
+            <Button size="sm" variant="ghost" disabled={saving || Boolean(linkedResult.current)} onClick={onClose}>
               Cerrar
             </Button>
           </div>
+          {progress.error && <p role="alert" className="mt-3 text-sm text-red-700">No se pudieron cargar los vínculos actuales. {progress.error.message}</p>}
+          {refreshError && <p role="alert" className="mt-3 text-sm text-red-700">{refreshError}</p>}
           {progress.data && progress.data.total > 0 && (
             <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900">
               Avance actual:{" "}
@@ -138,7 +168,7 @@ export function ProcessLinkDialog({
               <input
                 type="checkbox"
                 checked={allSelected}
-                disabled={isLoading || Boolean(error) || processes.length === 0}
+                disabled={!canManage || saving || Boolean(linkedResult.current) || progress.isLoading || Boolean(progress.error) || isLoading || Boolean(error) || processes.length === 0}
                 onChange={event => selectAll(event.target.checked)}
               />
               Seleccionar todos
@@ -179,6 +209,7 @@ export function ProcessLinkDialog({
                       <input
                         type="checkbox"
                         checked={Boolean(selected[process.id])}
+                        disabled={!canManage || saving || Boolean(linkedResult.current) || progress.isLoading || Boolean(progress.error)}
                         onChange={event =>
                           setSelected(current => ({
                             ...current,
@@ -193,31 +224,25 @@ export function ProcessLinkDialog({
             )}
           </div>
           <div className="mt-5 flex justify-end gap-2">
-            <Button variant="outline" onClick={onClose}>
+            <Button variant="outline" disabled={saving || Boolean(linkedResult.current)} onClick={onClose}>
               Cancelar
             </Button>
             <Button
               className="bg-teal-700 hover:bg-teal-800"
               disabled={
-                !selectedIds.length ||
+                !canManage || saving ||
+                (!linkedResult.current && (!selectedIds.length || progress.isLoading || Boolean(progress.error))) ||
                 createLinks.isPending ||
                 isLoading ||
                 Boolean(error)
               }
-              onClick={() =>
-                createLinks.mutate({
-                  companyId,
-                  sourceType,
-                  sourceId,
-                  processIds: selectedIds,
-                })
-              }
+              onClick={() => void saveLinks()}
             >
-              {createLinks.isPending && (
+              {saving && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
               <Link2 className="mr-1 h-4 w-4" />
-              Vincular seleccionados
+              {refreshError ? "Reintentar actualización" : "Vincular seleccionados"}
             </Button>
           </div>
         </CardContent>

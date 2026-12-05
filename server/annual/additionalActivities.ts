@@ -1,6 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import type { PoolConnection } from 'mysql2/promise';
-import { COMMITMENT_SOURCE_TABLES, namespaceTable, quoteIdentifier } from './manifest';
+import { commitmentSourceTables, commitmentParentId, namespaceTable, quoteIdentifier } from './manifest';
 import { annualRows, withAnnualBaseConnection, workspaceOnConnection } from './store';
 import type { AnnualWorkspaceRecord } from './store';
 import { companyOwnershipPredicate } from './migration';
@@ -27,17 +27,20 @@ export async function exactCommitmentReference(c:PoolConnection,current:AnnualWo
     if (row.sourceId!=null || row.sourceSubId!=null || row.sourceWorkspaceId!=null) return fail('Compromiso own con referencia polimórfica contradictoria');
     return null;
   }
-  const tables=COMMITMENT_SOURCE_TABLES[row.sourceType];
+  const tables=commitmentSourceTables(row as {sourceType:string;sourceSubId?:unknown});
   if (!tables) return fail(`Fuente polimórfica desconocida ${row.sourceType}`);
   const w=row.sourceWorkspaceId!=null ? await historicalCommitmentWorkspace(c,current,Number(row.sourceWorkspaceId)) : current;
   const entity=await exactRow(c,w,tables[0],row.sourceId);
-  const parent=await exactRow(c,w,tables[1],row.sourceSubId);
+  const parent=await exactRow(c,w,tables[1],commitmentParentId(row as {sourceType:string;sourceSubId?:unknown}));
   const parentColumn:Record<string,string>={checklist_action:'checklistItemId',program_action:'programId',meeting_agreement:'meetingId',change_action:'changeId'};
   const column=parentColumn[row.sourceType];
   if (column && Number(entity[column])!==Number(parent.id)) return fail('Padre polimórfico no coincide con sourceSubId exacto');
   if (['audit_finding','inspection_finding'].includes(row.sourceType)) {
     const expected=row.sourceType==='audit_finding'?'audit':'inspection';
-    if (entity.sourceType!==expected || Number(entity.id)!==Number(parent.id)) return fail('Tipo de hallazgo/sourceSubId no coincide');
+    const correctParent=tables[1]==='operationalFindingTasks'
+      ? Number(parent.findingId)===Number(entity.id) && Number(parent.companyId)===Number(entity.companyId)
+      : Number(entity.id)===Number(parent.id);
+    if (entity.sourceType!==expected || !correctParent) return fail('Tipo de hallazgo/sourceSubId no coincide');
     await exactRow(c,w,expected==='audit'?'audits':'inspections',entity.sourceId);
   }
   if (['checklist_vigency','company_compliance'].includes(row.sourceType) && Number(entity.id)!==Number(parent.id)) return fail('Identidad de fuente/vigencia no coincide');

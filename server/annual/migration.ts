@@ -3,7 +3,7 @@ import { TRPCError } from '@trpc/server';
 import type { PoolConnection } from 'mysql2/promise';
 import {
   ANNUAL_TABLE_MANIFEST, BUSINESS_TABLE_NAMES, MANIFEST_BY_TABLE,
-  COMMITMENT_SOURCE_TABLES, namespaceTable, quoteIdentifier,
+  commitmentSourceTables, commitmentParentId, namespaceTable, quoteIdentifier,
 } from './manifest';
 import { annualRows, retainFileOnConnection } from './store';
 import type { AnnualWorkspaceRecord } from './store';
@@ -137,15 +137,23 @@ export function validateAnnualDependencies(data:AnnualDataset,historicalReferenc
       }
       if (table==='policyObjectives') rowById(data,'policies',row.policyId);
       if (table==='operationalFindings' || table==='operationalFindingBaselines') rowById(data,row.sourceType==='audit'?'audits':'inspections',row.sourceId);
+      if (table==='operationalFindingTasks' && Number(row.companyId)!==Number(rowById(data,'operationalFindings',row.findingId).companyId)) fail('La tarea pertenece a otra empresa que su hallazgo');
       if (table==='linkedCommitments' && row.sourceType!=='own') {
-        const sourceTables = COMMITMENT_SOURCE_TABLES[row.sourceType];
-        if (!sourceTables) fail(`Fuente polimórfica no reconocida ${row.sourceType}`);
+        const sourceTables = commitmentSourceTables({sourceType:row.sourceType,sourceSubId:row.sourceSubId});
+        if (!sourceTables) return fail(`Fuente polimórfica no reconocida ${row.sourceType}`);
+        const parentId=commitmentParentId({sourceType:row.sourceType,sourceSubId:row.sourceSubId});
         if (row.sourceWorkspaceId!=null) {
           const ref=historicalReferences.get(Number(row.id));
-          if (!ref || Number(ref.workspaceId)!==Number(row.sourceWorkspaceId) || ref.sourceType!==row.sourceType || ref.entity.table!==sourceTables[0] || Number(ref.entity.id)!==Number(row.sourceId) || ref.parent.table!==sourceTables[1] || Number(ref.parent.id)!==Number(row.sourceSubId)) fail(`Compromiso ${row.id} sin referencia histórica exacta validada`);
+          if (!ref || Number(ref.workspaceId)!==Number(row.sourceWorkspaceId) || ref.sourceType!==row.sourceType || ref.entity.table!==sourceTables[0] || Number(ref.entity.id)!==Number(row.sourceId) || ref.parent.table!==sourceTables[1] || Number(ref.parent.id)!==parentId) fail(`Compromiso ${row.id} sin referencia histórica exacta validada`);
         } else {
-          rowById(data,sourceTables[0],row.sourceId); rowById(data,sourceTables[1],row.sourceSubId);
-          if (row.sourceType==='audit_finding' && rowById(data,'operationalFindings',row.sourceId).sourceType!=='audit') fail('Hallazgo de auditoría enlaza otra clase de fuente');
+          const entity=rowById(data,sourceTables[0],row.sourceId), parent=rowById(data,sourceTables[1],parentId);
+          if (['audit_finding','inspection_finding'].includes(row.sourceType)) {
+            const expected=row.sourceType==='audit_finding'?'audit':'inspection';
+            if (entity.sourceType!==expected || Number(entity.companyId)!==Number(row.companyId)) fail('Hallazgo vinculado enlaza otra clase de fuente o empresa');
+            if (sourceTables[1]==='operationalFindingTasks') {
+              if (Number(parent.findingId)!==Number(entity.id) || Number(parent.companyId)!==Number(row.companyId)) fail('Tarea vinculada pertenece a otro hallazgo o empresa');
+            } else if (Number(parent.id)!==Number(entity.id)) fail('La tarea original no coincide con el hallazgo');
+          }
         }
       }
       if (table==='organizationChartNodes' && row.parentNodeId) {
@@ -204,6 +212,9 @@ export function newYearDataset(source:AnnualDataset,target:AnnualWorkspaceRecord
     if (spec.table==='managementPrograms') for (const row of rows) { row.plannedActions=0; row.completedActions=0; }
     if (spec.table==='programActionBaselines') for (const row of rows) { row.legacyPlannedActions=0; row.legacyCompletedActions=0; }
     if (['operationalFindings','operationalFindingBaselines'].includes(spec.table)) rows=rows.filter(r=>r.sourceType==='audit');
+    if (spec.table==='operationalFindingTasks') {
+      const retained=ids(result,'operationalFindings'); rows=rows.filter(r=>retained.has(Number(r.findingId)));
+    }
     if (spec.table==='linkedCommitments') rows=rows.filter(r=>corporateBindings.has(r.sourceType));
     if (spec.table==='linkedCommitmentEvidence') {
       const retained=ids(result,'linkedCommitments'); rows=rows.filter(r=>retained.has(Number(r.linkedCommitmentId)));

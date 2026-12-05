@@ -16,16 +16,18 @@ export function SourceEvidenceButton({
   companyId,
   sourceType,
   sourceId,
+  taskId,
   compact = false,
 }: {
   companyId: number;
   sourceType: SourceType;
   sourceId: number;
+  taskId?: number;
   compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const evidenceQuery = trpc.linkedCommitments.listSourceEvidence.useQuery(
-    { companyId, sourceType, sourceId },
+    { companyId, sourceType, sourceId, ...(taskId === undefined ? {} : { taskId }) },
     { enabled: open, staleTime: 0 }
   );
   const evidence = evidenceQuery.data || [];
@@ -70,6 +72,11 @@ export function SourceEvidenceButton({
                   <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-500">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Cargando evidencias...
+                  </div>
+                ) : evidenceQuery.error ? (
+                  <div role="alert" className="rounded-lg border border-red-200 p-4 text-sm text-red-700">
+                    No se pudieron cargar las evidencias. {evidenceQuery.error.message}
+                    <Button variant="outline" size="sm" className="mt-2" onClick={() => void evidenceQuery.refetch()}>Reintentar evidencias</Button>
                   </div>
                 ) : evidence.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-slate-200 px-4 py-7 text-center text-sm text-slate-500">

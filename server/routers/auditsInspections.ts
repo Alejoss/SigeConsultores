@@ -10,12 +10,13 @@ import {
   auditFiles,
   inspections,
   inspectionFiles,
-  linkedCommitments,
+  operationalFindingTasks,
   operationalFindingBaselines,
   operationalFindings,
 } from "../../drizzle/schema";
 import { storagePut, storageGet, storageDelete } from "../storage";
 import { randomUUID } from "crypto";
+import { deleteFindingEvidenceFiles, deleteOperationalFindingLinks } from "../lib/operationalFindings";
 
 // ─── SISTEMA DE GESTIÓN ───────────────────────────────────────────────────────
 
@@ -278,38 +279,27 @@ export const auditsInspectionsRouter = router({
     .mutation(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB no disponible" });
-      const findings = await db
-        .select({ id: operationalFindings.id })
-        .from(operationalFindings)
-        .where(and(
-          eq(operationalFindings.companyId, input.companyId),
-          eq(operationalFindings.sourceType, "audit"),
-          eq(operationalFindings.sourceId, input.id)
+      const [source] = await db.select({ id: audits.id }).from(audits)
+        .where(and(eq(audits.id, input.id), eq(audits.companyId, input.companyId))).limit(1);
+      if (!source) throw new TRPCError({ code: "NOT_FOUND", message: "El origen no existe en esta empresa." });
+      const evidenceKeys = await db.transaction(async tx => {
+        const findings = await tx.select({ id: operationalFindings.id, sourceType: operationalFindings.sourceType }).from(operationalFindings).where(and(
+          eq(operationalFindings.companyId, input.companyId), eq(operationalFindings.sourceType, "audit"), eq(operationalFindings.sourceId, input.id)
         ));
-      if (findings.length) {
-        const links = await db
-          .select({ id: linkedCommitments.id })
-          .from(linkedCommitments)
-          .where(and(
-            eq(linkedCommitments.companyId, input.companyId),
-            eq(linkedCommitments.sourceType, "audit_finding"),
-            inArray(linkedCommitments.sourceId, findings.map(finding => finding.id))
-          ))
-          .limit(1);
-        if (links.length) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "No puede eliminar esta auditoría porque tiene hallazgos vinculados a procesos." });
+        const keys: string[] = [];
+        for (const finding of findings) keys.push(...await deleteOperationalFindingLinks(tx, input.companyId, finding));
+        if (findings.length) {
+          await tx.delete(operationalFindingTasks).where(and(eq(operationalFindingTasks.companyId, input.companyId), inArray(operationalFindingTasks.findingId, findings.map(finding => finding.id))));
+          await tx.delete(operationalFindings).where(and(eq(operationalFindings.companyId, input.companyId), eq(operationalFindings.sourceType, "audit"), eq(operationalFindings.sourceId, input.id)));
         }
-        await db.delete(operationalFindings).where(and(
-          eq(operationalFindings.companyId, input.companyId),
-          eq(operationalFindings.sourceType, "audit"),
-          eq(operationalFindings.sourceId, input.id)
-        ));
-      }
-      const files = await db.select().from(auditFiles).where(eq(auditFiles.auditId, input.id));
+        return keys;
+      });
+      await deleteFindingEvidenceFiles(evidenceKeys);
+      const files = await db.select().from(auditFiles).where(and(eq(auditFiles.auditId, input.id), eq(auditFiles.companyId, input.companyId)));
       for (const file of files) {
         try { await storageDelete(file.fileKey); } catch { /* ignorar */ }
       }
-      await db.delete(auditFiles).where(eq(auditFiles.auditId, input.id));
+      await db.delete(auditFiles).where(and(eq(auditFiles.auditId, input.id), eq(auditFiles.companyId, input.companyId)));
       await db.delete(operationalFindingBaselines).where(and(
         eq(operationalFindingBaselines.companyId, input.companyId),
         eq(operationalFindingBaselines.sourceType, "audit"),
@@ -467,38 +457,27 @@ export const auditsInspectionsRouter = router({
     .mutation(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB no disponible" });
-      const findings = await db
-        .select({ id: operationalFindings.id })
-        .from(operationalFindings)
-        .where(and(
-          eq(operationalFindings.companyId, input.companyId),
-          eq(operationalFindings.sourceType, "inspection"),
-          eq(operationalFindings.sourceId, input.id)
+      const [source] = await db.select({ id: inspections.id }).from(inspections)
+        .where(and(eq(inspections.id, input.id), eq(inspections.companyId, input.companyId))).limit(1);
+      if (!source) throw new TRPCError({ code: "NOT_FOUND", message: "El origen no existe en esta empresa." });
+      const evidenceKeys = await db.transaction(async tx => {
+        const findings = await tx.select({ id: operationalFindings.id, sourceType: operationalFindings.sourceType }).from(operationalFindings).where(and(
+          eq(operationalFindings.companyId, input.companyId), eq(operationalFindings.sourceType, "inspection"), eq(operationalFindings.sourceId, input.id)
         ));
-      if (findings.length) {
-        const links = await db
-          .select({ id: linkedCommitments.id })
-          .from(linkedCommitments)
-          .where(and(
-            eq(linkedCommitments.companyId, input.companyId),
-            eq(linkedCommitments.sourceType, "inspection_finding"),
-            inArray(linkedCommitments.sourceId, findings.map(finding => finding.id))
-          ))
-          .limit(1);
-        if (links.length) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "No puede eliminar esta inspección o simulacro porque tiene hallazgos vinculados a procesos." });
+        const keys: string[] = [];
+        for (const finding of findings) keys.push(...await deleteOperationalFindingLinks(tx, input.companyId, finding));
+        if (findings.length) {
+          await tx.delete(operationalFindingTasks).where(and(eq(operationalFindingTasks.companyId, input.companyId), inArray(operationalFindingTasks.findingId, findings.map(finding => finding.id))));
+          await tx.delete(operationalFindings).where(and(eq(operationalFindings.companyId, input.companyId), eq(operationalFindings.sourceType, "inspection"), eq(operationalFindings.sourceId, input.id)));
         }
-        await db.delete(operationalFindings).where(and(
-          eq(operationalFindings.companyId, input.companyId),
-          eq(operationalFindings.sourceType, "inspection"),
-          eq(operationalFindings.sourceId, input.id)
-        ));
-      }
-      const files = await db.select().from(inspectionFiles).where(eq(inspectionFiles.inspectionId, input.id));
+        return keys;
+      });
+      await deleteFindingEvidenceFiles(evidenceKeys);
+      const files = await db.select().from(inspectionFiles).where(and(eq(inspectionFiles.inspectionId, input.id), eq(inspectionFiles.companyId, input.companyId)));
       for (const file of files) {
         try { await storageDelete(file.fileKey); } catch { /* ignorar */ }
       }
-      await db.delete(inspectionFiles).where(eq(inspectionFiles.inspectionId, input.id));
+      await db.delete(inspectionFiles).where(and(eq(inspectionFiles.inspectionId, input.id), eq(inspectionFiles.companyId, input.companyId)));
       await db.delete(operationalFindingBaselines).where(and(
         eq(operationalFindingBaselines.companyId, input.companyId),
         eq(operationalFindingBaselines.sourceType, "inspection"),

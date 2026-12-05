@@ -14,6 +14,7 @@ import { useProcessLeaderAuth } from "@/contexts/ProcessLeaderAuthContext";
 import { exportResourcesToPDF } from "@/lib/exportResourcesToPDF";
 import { getAxisBackPathForRole, getCompanyIdFromSession, getProcessIdFromSession } from "@/lib/sessionScope";
 
+import { getProcessCharacterizationHref } from "@/lib/processQuickNavigation";
 interface ResourceData {
   resourceName: string;
   resourceElements: string;
@@ -238,7 +239,7 @@ export default function ProcessResources() {
             </Button>
             <Button
               variant="outline"
-              onClick={() => setLocation("/process-characterization")}
+              onClick={() => setLocation(getProcessCharacterizationHref(processId, companyId))}
               className="gap-2"
             >
               <ArrowLeft size={16} />

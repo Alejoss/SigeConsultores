@@ -1,9 +1,20 @@
-import { annualBusinessKey } from "./annualWorkspace";
+import { annualBusinessKey, getSelectedManagementYear } from "./annualWorkspace";
 export type ProcessIndicatorPanel = "ote" | "otg" | "partes" | "cumplimientos" | "compromisos" | "salidas";
 export type OEReturnTab = "overview" | "heatmap" | "timeline" | "areas";
 export function positiveScopeId(value: unknown): number | null {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+/** Return to the open process, never to a stale selection or a different annual document. */
+export function getProcessCharacterizationHref(processId: unknown, companyId: unknown): string {
+  const process = positiveScopeId(processId);
+  const company = positiveScopeId(companyId);
+  const params = new URLSearchParams();
+  if (process) params.set("processId", String(process));
+  if (company) params.set("companyId", String(company));
+  params.set("managementYear", String(getSelectedManagementYear(company)));
+  // Without a process there is no characterization to open; ask for a selection instead.
+  return `${process ? "/process-characterization" : "/process-map"}?${params}`;
 }
 export function getOEReturnTab(search: string): OEReturnTab {
   const tab = new URLSearchParams(search).get("oeReturnTab");

@@ -2738,6 +2738,21 @@ export const operationalFindings = mysqlTable("operationalFindings", {
 export type OperationalFinding = typeof operationalFindings.$inferSelect;
 export type InsertOperationalFinding = typeof operationalFindings.$inferInsert;
 
+/** Solo tareas adicionales: la primera permanece virtual en operationalFindings. */
+export const operationalFindingTasks = mysqlTable("operationalFindingTasks", {
+  id: int("id").autoincrement().primaryKey(),
+  companyId: int("companyId").notNull(),
+  findingId: int("findingId").notNull(),
+  closureTask: text("closureTask").notNull(),
+  referenceResponsible: varchar("referenceResponsible", { length: 255 }),
+  targetDate: date("targetDate"),
+  orderIndex: int("orderIndex").notNull().default(0),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type OperationalFindingTask = typeof operationalFindingTasks.$inferSelect;
+export type InsertOperationalFindingTask = typeof operationalFindingTasks.$inferInsert;
+
 /**
  * Resumen existente al iniciar la gestión detallada. Conserva íntegramente
  * los hallazgos y cierres cargados antes del nuevo módulo operativo.
