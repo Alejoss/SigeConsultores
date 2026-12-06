@@ -86,10 +86,12 @@ async function itemsOnConnection(c: PoolConnection, target: AnnualWorkspaceRecor
   const workspaceRows = await annualRows(c, "SELECT year FROM annualWorkspaces WHERE companyId=? AND year<=? AND status<>'preparing' ORDER BY year", [target.companyId, target.year]);
   const versions = new Map<string, Version>();
   const lineage = new Map<string, Row>();
+  const findingTasks = new Map<string, Row>();
   for (const wr of workspaceRows) {
     const w = await workspaceOnConnection(c, target.companyId, Number(wr.year));
     const actions = await annualRows(c, `SELECT a.* FROM ${physical(w, 'programActions')} a WHERE a.companyId=? ORDER BY a.id`, [w.companyId]);
     const findings = await annualRows(c, `SELECT f.* FROM ${physical(w, 'operationalFindings')} f WHERE f.companyId=? AND f.sourceType='inspection' ORDER BY f.id`, [w.companyId]);
+    for (const task of await annualRows(c, `SELECT t.* FROM ${physical(w, 'operationalFindingTasks')} t WHERE t.companyId=? ORDER BY t.id`, [w.companyId])) findingTasks.set(`${w.id}:${task.id}`, task);
     const links = await annualRows(c, `SELECT l.* FROM ${physical(w, 'linkedCommitments')} l WHERE l.companyId=? AND l.sourceType IN ('program_action','inspection_finding') ORDER BY l.id`, [w.companyId]);
     const programs = new Set((await annualRows(c, `SELECT id FROM ${physical(w, 'managementPrograms')} WHERE companyId=?`, [w.companyId])).map(r => Number(r.id)));
     const inspections = new Set((await annualRows(c, `SELECT id FROM ${physical(w, 'inspections')} WHERE companyId=?`, [w.companyId])).map(r => Number(r.id)));
@@ -109,7 +111,11 @@ async function itemsOnConnection(c: PoolConnection, target: AnnualWorkspaceRecor
       const sourceWorkspaceId = row.sourceWorkspaceId == null ? w.id : Number(row.sourceWorkspaceId);
       const backing = versions.get(key({ workspaceId: sourceWorkspaceId, table: sourceTable, id: Number(row.sourceId) }));
       if (row.sourceWorkspaceId != null && (!Number.isSafeInteger(sourceWorkspaceId) || sourceWorkspaceId <= 0 || !backing || backing.workspace.companyId !== target.companyId || backing.workspace.year >= w.year)) fail('PRECONDITION_FAILED', 'Fuente histórica explícita no corresponde a empresa/año anterior exacto');
-      if (!processes.has(Number(row.processId)) || !backing || Number(row.sourceSubId) !== Number(sourceTable === 'programActions' ? backing.row.programId : backing.id)) fail('PRECONDITION_FAILED', 'Compromiso con proceso o fuente ajena/inválida');
+      const task=sourceTable==='operationalFindings' && Number(row.sourceSubId)<0 ? findingTasks.get(`${sourceWorkspaceId}:${-Number(row.sourceSubId)}`) : undefined;
+      const exactSubId=sourceTable==='operationalFindings' && Number(row.sourceSubId)<0
+        ? Boolean(task && backing && Number(task.findingId)===backing.id && Number(task.companyId)===target.companyId)
+        : Boolean(backing && Number(row.sourceSubId)===Number(sourceTable==='programActions'?backing.row.programId:backing.id));
+      if (!processes.has(Number(row.processId)) || !backing || !exactSubId) fail('PRECONDITION_FAILED', 'Compromiso con proceso o fuente ajena/inválida');
       const v: Version = { workspaceId: w.id, table: 'linkedCommitments', id: Number(row.id), workspace: w, row, kind: row.sourceType, processId: Number(row.processId), backing };
       versions.set(key(v), v);
     }
@@ -143,6 +149,7 @@ async function itemsOnConnection(c: PoolConnection, target: AnnualWorkspaceRecor
     if (v.backing) {
       const originalBacking = root(v.backing);
       if (!origin.backing || key(root(origin.backing)) !== key(originalBacking)) fail('PRECONDITION_FAILED', 'Linaje de compromiso cambia la fuente real');
+      if (Number(origin.row.sourceSubId)!==Number(v.row.sourceSubId)) fail('PRECONDITION_FAILED', 'Linaje de compromiso cambia la tarea real');
       linkedSources.add(key(originalBacking));
     }
     const group = groups.get(key(origin)) ?? { origin, versions: [] };

@@ -85,6 +85,38 @@ afterEach(() => {
 });
 
 describe('ProcessRiskMatrix: lectura numérica OTG independiente de tareas', () => {
+  it('regresa al proceso de la URL sin escribir una matriz que no se editó', async () => {
+    localStorage.setItem('selectedProcessId', '11');
+    mount(); act(() => vi.advanceTimersByTime(2500));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'VOLVER' })); });
+    expect(mocks.navigate).toHaveBeenCalledWith('/process-characterization?processId=21&companyId=7&managementYear=2026');
+    expect(mocks.saveMatrix).not.toHaveBeenCalled();
+  });
+  it('espera la última edición antes de volver y bloquea clics repetidos mientras guarda', async () => {
+    let resolve!: (value: unknown) => void;
+    mocks.saveMatrix.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    mount(); act(() => vi.advanceTimersByTime(2500)); expand();
+    fireEvent.change(screen.getByPlaceholderText('Valor del resultado actual'), { target: { value: '210' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'VOLVER' })); });
+    expect(mocks.saveMatrix).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect((screen.getByRole('button', { name: 'VOLVER' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'VOLVER' }));
+    expect(mocks.saveMatrix).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mocks.saveMatrix.mock.calls[0][0].matrixData)[0].alcanzado).toBe(210);
+    await act(async () => { resolve({ success: true }); });
+    expect(mocks.navigate).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).toHaveBeenCalledWith('/process-characterization?processId=21&companyId=7&managementYear=2026');
+  });
+  it('no sale y conserva la edición cuando el guardado de OTG falla', async () => {
+    mocks.saveMatrix.mockRejectedValueOnce(new Error('Fallo de prueba'));
+    mount(); act(() => vi.advanceTimersByTime(2500)); expand();
+    fireEvent.change(screen.getByPlaceholderText('Valor del resultado actual'), { target: { value: '210' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'VOLVER' })); });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect((screen.getByPlaceholderText('Valor del resultado actual') as HTMLInputElement).value).toBe('210');
+    expect((screen.getByRole('button', { name: 'VOLVER' }) as HTMLButtonElement).disabled).toBe(false);
+  });
   it('lee el vínculo de FODA con saltos heredados y mantiene la matriz y sus tareas sin regrabar', () => {
     seed(fixture({ objetivoPolitica: '' }));
     mocks.data.strengths = JSON.stringify([{ id: 7, statement: 'Elemento FODA de revisión',

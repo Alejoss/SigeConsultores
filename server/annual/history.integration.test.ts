@@ -22,8 +22,8 @@ const PROGRAM = 998720201, INSPECTION = 998720202, A1 = 998720211, A2 = 99872021
 const L1 = 998720231, L2 = 998720232, LF1 = 998720233, LF2 = 998720234;
 const pool = getDatabasePool();
 const q = async (sql: string, args: any[] = []) => { const [rows] = await pool.query(sql, args); return rows as any; };
-const sourceTables = ['processes', 'managementPrograms', 'programActions', 'inspections', 'operationalFindings', 'linkedCommitments'];
-const fixtureIds: Record<string, number[]> = { processes: [P,P2,OP], managementPrograms: [PROGRAM], programActions: [A1,A2,A3], inspections: [INSPECTION], operationalFindings: [F1,F2,AUDIT], linkedCommitments: [L1,L2,LF1,LF2], companyManagementAccess: [ACCESS], account_roles: [ADMIN_ROLE,MANAGER_ROLE,LEADER_ROLE,COORD_ROLE], accounts: [ADMIN,MANAGER,LEADER,COORD], companies: [C,OTHER] };
+const sourceTables = ['processes', 'managementPrograms', 'programActions', 'inspections', 'operationalFindings', 'operationalFindingTasks', 'linkedCommitments'];
+const fixtureIds: Record<string, number[]> = { processes: [P,P2,OP], managementPrograms: [PROGRAM], programActions: [A1,A2,A3], inspections: [INSPECTION], operationalFindings: [F1,F2,AUDIT], operationalFindingTasks: [F1], linkedCommitments: [L1,L2,LF1,LF2], companyManagementAccess: [ACCESS], account_roles: [ADMIN_ROLE,MANAGER_ROLE,LEADER_ROLE,COORD_ROLE], accounts: [ADMIN,MANAGER,LEADER,COORD], companies: [C,OTHER] };
 const createdRows = new Map<string, number[]>();
 const createdWorkspaceIds: number[] = [];
 const createdNamespaces: Array<{ name: string; table: string }> = [];
@@ -115,7 +115,8 @@ describe('annualHistory strict local MySQL integration (exclusive 998720xxx fixt
     await seed('programActions',"INSERT INTO programActions(id,programId,companyId,action,completed,implementationDate,updatedAt) VALUES(?,?,?,?,0,'2026-12-01','2026-11-01 00:00:00'),(?,?,?,?,0,NULL,'2026-11-01 00:00:00'),(?,?,?,?,1,NULL,'2026-11-01 00:00:00')", [A1, PROGRAM, C, 'Shared linked program', A2, PROGRAM, C, 'Raw historical program', A3, PROGRAM, C, 'Already completed program']);
     await seed('inspections','INSERT INTO inspections(id,companyId,managementSystem) VALUES(?,?,?)', [INSPECTION, C, 'History inspection']);
     await seed('operationalFindings',"INSERT INTO operationalFindings(id,companyId,sourceType,sourceId,classification,finding,closureTask,completed,updatedAt) VALUES(?,?,'inspection',?,'minor_nc','Shared finding','Linked inspection closure',0,'2026-11-01 00:00:00'),(?,?,'inspection',?,'observation','Raw finding','Raw inspection closure',0,'2026-11-01 00:00:00'),(?,?,'audit',?,'observation','Audit excluded','Not historical pending here',0,'2026-11-01 00:00:00')", [F1, C, INSPECTION, F2, C, INSPECTION, AUDIT, C, INSPECTION]);
-    for (const [rowId, process, kind, source, sub] of [[L1, P, 'program_action', A1, PROGRAM], [L2, P2, 'program_action', A1, PROGRAM], [LF1, P, 'inspection_finding', F1, F1], [LF2, P2, 'inspection_finding', F1, F1]]) await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,?,?,?,'action',?,'pending')", [rowId, C, process, kind, source, sub, `History commitment ${rowId}`], [rowId]);
+    await seed('operationalFindingTasks','INSERT INTO operationalFindingTasks(id,companyId,findingId,closureTask) VALUES(?,?,?,?)',[F1,C,F1,'Second inspection task with separate owner']);
+    for (const [rowId, process, kind, source, sub] of [[L1, P, 'program_action', A1, PROGRAM], [L2, P2, 'program_action', A1, PROGRAM], [LF1, P, 'inspection_finding', F1, F1], [LF2, P2, 'inspection_finding', F1, -F1]]) await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,?,?,?,'action',?,'pending')", [rowId, C, process, kind, source, sub, `History commitment ${rowId}`], [rowId]);
     await workspace(W26, C, 2026, 'base'); await workspace(W27, C, 2027, 'namespace');
     await workspace(OW26, OTHER, 2026, 'base'); await workspace(OW27, OTHER, 2027, 'namespace');
     beforeDigest = await digestSource();
@@ -134,7 +135,7 @@ describe('annualHistory strict local MySQL integration (exclusive 998720xxx fixt
       await q(`DELETE FROM annualEntityLineage WHERE workspaceId IN (${placeholders})`,createdWorkspaceIds);
       await q(`DELETE FROM annualWorkspaces WHERE id IN (${placeholders}) AND companyId IN (?,?)`,[...createdWorkspaceIds,C,OTHER]);
     }
-    for (const table of ['linkedCommitments','operationalFindings','inspections','programActions','managementPrograms','companyManagementAccess','account_roles','processes','companies','accounts']) {
+    for (const table of ['linkedCommitments','operationalFindingTasks','operationalFindings','inspections','programActions','managementPrograms','companyManagementAccess','account_roles','processes','companies','accounts']) {
       const ids=createdRows.get(table);
       if (ids?.length) await q(`DELETE FROM ${quoteIdentifier(table)} WHERE id IN (${ids.map(() => '?').join(',')})`,ids);
     }

@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { createConnection } from 'mysql2/promise';
+import { extendFindingTaskSchema } from './finding-tasks-additive-schema.mjs';
 
 /** Add only a nullable origin column; never delete/rename tables or modify rows. */
 export async function extendAnnualCommitmentSchema(connection, report = console.log) {
@@ -24,6 +25,9 @@ export async function extendAnnualCommitmentSchema(connection, report = console.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL requerido para esquema anual aditivo.');
   const connection = await createConnection(process.env.DATABASE_URL);
-  try { await extendAnnualCommitmentSchema(connection); }
+  try {
+    await extendAnnualCommitmentSchema(connection);
+    await extendFindingTaskSchema(connection);
+  }
   finally { await connection.end(); }
 }

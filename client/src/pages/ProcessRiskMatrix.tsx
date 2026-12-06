@@ -22,6 +22,7 @@ import { exportMatrizFODAToPDF } from '@/lib/exportMatrizFODAToPDF';
 import { AutosavingObjectiveNarratives } from '@/components/ObjectiveNarrativeFields';
 import { ProcessQuickNavigation, waitForNavigationMutations } from '@/components/ProcessQuickNavigation';
 import { getCompanyIdFromSession } from '@/lib/sessionScope';
+import { getProcessCharacterizationHref } from '@/lib/processQuickNavigation';
 import { editedObjectiveNarratives, OBJECTIVE_NARRATIVE_KEYS, type ObjectiveNarratives } from '@/lib/objectiveNarratives';
 import { ObjectiveResultSummary } from '@/components/ObjectiveResultSummary';
 import { calculateOtgResultMetrics } from '@shared/otgResultMetrics';
@@ -402,6 +403,8 @@ export default function ProcessRiskMatrix() {
   const [rows, setRows] = useState<MatrizFODARow[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isAutoSaving, setIsAutoSaving] = useState(false);
+  const [isReturning, setIsReturning] = useState(false);
+  const returningRef = useRef(false);
   const [lastSaved, setLastSaved] = useState<Date | null>(null);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
   const initialLoadDoneRef = useRef(false);
@@ -784,6 +787,17 @@ export default function ProcessRiskMatrix() {
   );
 
   useAnnualExitGuard(flushBeforeNavigate);
+  const handleBack = async () => {
+    if (returningRef.current) return;
+    returningRef.current = true;
+    setIsReturning(true);
+    try {
+      if (await flushBeforeNavigate()) setLocation(getProcessCharacterizationHref(processId, companyId));
+    } finally {
+      returningRef.current = false;
+      setIsReturning(false);
+    }
+  };
   if (!processId) {
     return (
       <div className="p-6">
@@ -791,7 +805,7 @@ export default function ProcessRiskMatrix() {
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-3 text-slate-600"><AlertCircle size={20} /><p>Por favor, selecciona un proceso primero</p></div>
-            <Button className="w-full mt-4" onClick={() => setLocation('/process-characterization')}>Ir a Caracterización de Procesos</Button>
+            <Button className="w-full mt-4" onClick={() => setLocation(getProcessCharacterizationHref(processId, companyId))}>Ir a Caracterización de Procesos</Button>
           </CardContent>
         </Card>
       </div>
@@ -814,7 +828,7 @@ export default function ProcessRiskMatrix() {
             <Download size={16} />Descargar Matriz
           </Button>
           {quickNavigation}
-          <Button variant="outline" onClick={() => setLocation('/process-characterization')} className="gap-2">
+          <Button variant="outline" onClick={handleBack} disabled={isReturning} className="gap-2">
             <ArrowLeft size={16} />VOLVER
           </Button>
         </div>

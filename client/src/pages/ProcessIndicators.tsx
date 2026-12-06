@@ -4,7 +4,7 @@ import { trpc } from "@/lib/trpc";
 import { TrendingUp, Target, Settings, Users, CheckSquare, ArrowLeft, Camera, ChevronLeft, Link2 } from "lucide-react";
 import { useState, useRef, useMemo, useEffect, useId } from "react";
 import { getCompanyIdFromSession, getProcessIdFromSession } from "@/lib/sessionScope";
-import { getOEHref, getOEReturnTab, getProcessQuickHref, positiveScopeId, selectNavigationProcess } from "@/lib/processQuickNavigation";
+import { getProcessCharacterizationHref, getOEHref, getOEReturnTab, getProcessQuickHref, positiveScopeId, selectNavigationProcess } from "@/lib/processQuickNavigation";
 import { getPerformanceHref, getPerformanceReturnView } from "@/lib/performanceAreaNavigation";
 import { toast } from "sonner";
 import { ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis as RadarAngleAxis, Tooltip } from "recharts";
@@ -591,7 +591,7 @@ export default function ProcessIndicators() {
       <div className="min-h-screen bg-gradient-to-br from-slate-50 to-green-50 p-6 flex items-center justify-center">
         <div className="bg-white rounded-xl p-8 shadow text-center">
           <p className="text-gray-600 mb-4">Por favor, selecciona un proceso primero</p>
-          <Button onClick={() => navigate("/process-characterization")}>Volver a Caracterización</Button>
+          <Button onClick={() => navigate(getProcessCharacterizationHref(processId, companyIdFromUrl))}>Volver a Caracterización</Button>
         </div>
       </div>
     );
@@ -904,7 +904,7 @@ export default function ProcessIndicators() {
             <h1 className="text-3xl font-bold text-gray-900">Indicadores del Proceso</h1>
             <p className="text-sm mt-1" style={{ color: C.textSecondary }}>Selecciona una categoría para ver el detalle</p>
           </div>
-          <Button variant="outline" onClick={() => navigate("/process-characterization")} className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => navigate(getProcessCharacterizationHref(processId, verifiedCompanyId ?? companyIdFromUrl))} className="flex items-center gap-2">
             <ArrowLeft size={16} /> Volver
           </Button>
         </div>

@@ -204,7 +204,7 @@ describe("FODA: política del proceso y autoguardado seguro", () => {
     fireEvent.click(screen.getByRole("button", { name: "VOLVER" }));
     expect(mocks.save).toHaveBeenCalledTimes(1); expect(mocks.navigate).not.toHaveBeenCalled();
     await act(async () => { resolve({ success: true }); });
-    expect(mocks.navigate).toHaveBeenCalledWith("/process-characterization");
+    expect(mocks.navigate).toHaveBeenCalledWith("/process-characterization?processId=21&companyId=7&managementYear=2026");
   });
   it("conserva borrador y no sale si falla el guardado", async () => {
     mocks.save.mockRejectedValue(new Error("Error de prueba")); render(<ProcessFODA />);

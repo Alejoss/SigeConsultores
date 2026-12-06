@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useProcessLeaderAuth } from "@/contexts/ProcessLeaderAuthContext";
 import { getCompanyIdFromSession } from "@/lib/sessionScope";
-import { getOEReturnTab, positiveScopeId, readScheduleView, scheduleViewKey } from "@/lib/processQuickNavigation";
+import { getProcessCharacterizationHref, getOEReturnTab, positiveScopeId, readScheduleView, scheduleViewKey } from "@/lib/processQuickNavigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { trpc } from "@/lib/trpc";
@@ -417,7 +417,7 @@ export default function ConsolidatedSchedule() {
               </Button>
               <Button
                 variant="outline"
-                onClick={() => navigate("/process-characterization")}
+                onClick={() => navigate(getProcessCharacterizationHref(processId, companyId))}
               >
                 ← Volver
               </Button>

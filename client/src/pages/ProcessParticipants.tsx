@@ -18,6 +18,7 @@ import { exportParticipantsToPDF } from "@/lib/exportParticipantsToPDF";
 import { getAxisBackPathForRole, getCompanyIdFromSession, getProcessIdFromSession } from "@/lib/sessionScope";
 import { ProcessParticipantCompetenciesPanel } from "@/components/ProcessParticipantCompetenciesPanel";
 
+import { getProcessCharacterizationHref } from "@/lib/processQuickNavigation";
 const MONTHS = [
   [1, "Ene"], [2, "Feb"], [3, "Mar"], [4, "Abr"], [5, "May"], [6, "Jun"],
   [7, "Jul"], [8, "Ago"], [9, "Sep"], [10, "Oct"], [11, "Nov"], [12, "Dic"],
@@ -229,7 +230,7 @@ export default function ProcessParticipants() {
             <h1 className="text-3xl font-bold text-blue-900">PARTICIPANTES DEL PROCESO</h1>
             <p className="text-slate-600 mt-1">Proceso: <span className="font-semibold">{processName}</span></p>
           </div>
-          <Button variant="outline" onClick={() => setLocation("/process-characterization")} className="gap-2"><ArrowLeft size={16} />VOLVER</Button>
+          <Button variant="outline" onClick={() => setLocation(getProcessCharacterizationHref(processId, companyId))} className="gap-2"><ArrowLeft size={16} />VOLVER</Button>
         </div>
 
         <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-3">

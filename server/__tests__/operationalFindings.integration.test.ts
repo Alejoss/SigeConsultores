@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   accountRoles,
@@ -6,9 +6,11 @@ import {
   audits,
   companies,
   inspections,
+  linkedCommitmentEvidence,
   linkedCommitments,
   operationalFindingBaselines,
   operationalFindings,
+  operationalFindingTasks,
   processes,
   roles,
 } from "../../drizzle/schema";
@@ -17,6 +19,7 @@ import { router } from "../_core/trpc";
 import { getConsolidatedScheduleActivities } from "../lib/consolidatedScheduleActivities";
 import { linkedCommitmentsRouter } from "../routers/linkedCommitments";
 import { operationalFindingsRouter } from "../routers/operationalFindings";
+vi.mock("../storage", () => ({ storageGet: vi.fn(async () => ({url:"/test-evidence"})), storageDelete: vi.fn(async () => {}) }));
 // Preserve the production tRPC path used by annual scope and ACL checks.
 const integrationRouter = router({
   operationalFindings: operationalFindingsRouter,
@@ -136,7 +139,9 @@ afterAll(async () => {
   if (!db) return;
   // Only the freshly inserted company and accounts belong to this suite.
   if (companyId) {
+    await db.delete(linkedCommitmentEvidence).where(eq(linkedCommitmentEvidence.companyId, companyId));
     await db.delete(linkedCommitments).where(eq(linkedCommitments.companyId, companyId));
+    await db.delete(operationalFindingTasks).where(eq(operationalFindingTasks.companyId, companyId));
     await db.delete(operationalFindings).where(eq(operationalFindings.companyId, companyId));
     await db.delete(operationalFindingBaselines).where(eq(operationalFindingBaselines.companyId, companyId));
     await db.delete(accountRoles).where(eq(accountRoles.companyId, companyId));
@@ -261,5 +266,76 @@ describe("Hallazgos operativos: integración aislada", () => {
 
     [inspection] = await db.select().from(inspections).where(eq(inspections.id, inspectionId));
     expect(inspection).toMatchObject({ findings: 1, closures: 1 });
+  });
+
+  it("conserva la primera tarea, permite responsables independientes y cierra un solo hallazgo al cumplir todas", async () => {
+    const manager = managerCaller(), links = linkManagerCaller();
+    const { id } = await manager.create({ companyId, sourceType: "audit", sourceId: auditId, classification: "minor_nc", finding: "Hallazgo único", closureTask: "Primera tarea intacta", referenceResponsible: "Compras", targetDate: "2026-12-15" });
+    const [before] = await db.select().from(operationalFindings).where(eq(operationalFindings.id, id));
+    const extra = await manager.createTask({ companyId, findingId: id, closureTask: "Segunda tarea independiente", referenceResponsible: "SIG" });
+    const [after] = await db.select().from(operationalFindings).where(eq(operationalFindings.id, id));
+    for (const field of ["finding", "closureTask", "referenceResponsible", "targetDate"] as const) expect(after[field]).toEqual(before[field]);
+    expect(await manager.listTasks({ companyId, findingId: id })).toMatchObject([{ taskId: null, closureTask: before.closureTask, completed: false }, { taskId: extra.id, closureTask: "Segunda tarea independiente", completed: false, targetDate: before.targetDate }]);
+    await links.createLinks({ companyId, sourceType: "audit_finding", sourceId: id, processIds: [processOneId] });
+    await links.createLinks({ companyId, sourceType: "audit_finding", sourceId: id, taskId: extra.id, processIds: [processTwoId] });
+    expect((await manager.listTasks({ companyId, findingId: id })).map(t => t.processIds)).toEqual([[processOneId], [processTwoId]]);
+    const rows = await db.select().from(linkedCommitments).where(and(eq(linkedCommitments.companyId, companyId), eq(linkedCommitments.sourceId, id), eq(linkedCommitments.sourceType, "audit_finding")));
+    const original = rows.find(r => r.sourceSubId === id)!, second = rows.find(r => r.sourceSubId === -extra.id)!;
+    await leaderCaller(processOneId).updateProgress({ id: original.id, companyId, status: "completed" });
+    expect((await manager.listTasks({ companyId, findingId: id })).map(t => t.completed)).toEqual([true, false]);
+    expect((await db.select().from(operationalFindings).where(eq(operationalFindings.id, id)))[0].completed).toBe(false);
+    await expect(leaderCaller(processOneId).updateProgress({ id: second.id, companyId, status: "completed" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await leaderCaller(processTwoId).updateProgress({ id: second.id, companyId, status: "completed" });
+    expect((await db.select().from(operationalFindings).where(eq(operationalFindings.id, id)))[0].completed).toBe(true);
+    expect((await db.select().from(audits).where(eq(audits.id, auditId)))[0]).toMatchObject({ findingsMinorNC: 1, closuresMinorNC: 1 });
+    const originalSnapshot = (await db.select().from(linkedCommitments).where(eq(linkedCommitments.id, original.id)))[0];
+    await manager.updateTask({ companyId, findingId: id, taskId: extra.id, closureTask: "Segunda tarea corregida", referenceResponsible: "Otro responsable", targetDate: "2026-12-20" });
+    expect((await db.select().from(linkedCommitments).where(eq(linkedCommitments.id, original.id)))[0]).toEqual(originalSnapshot);
+    expect((await db.select().from(linkedCommitments).where(eq(linkedCommitments.id, second.id)))[0]).toMatchObject({ title: "Segunda tarea corregida", referenceResponsible: "Otro responsable" });
+    expect((await links.createLinks({ companyId, sourceType: "audit_finding", sourceId: id, taskId: extra.id, processIds: [processTwoId] })).created).toBe(0);
+    expect((await links.createLinks({ companyId, sourceType: "audit_finding", sourceId: id, taskId: extra.id, processIds: [processOneId] })).created).toBe(1);
+    const [shared] = await db.select().from(linkedCommitments).where(and(eq(linkedCommitments.companyId, companyId), eq(linkedCommitments.sourceId, id), eq(linkedCommitments.sourceSubId, -extra.id), eq(linkedCommitments.processId, processOneId)));
+    expect((await db.select().from(operationalFindings).where(eq(operationalFindings.id, id)))[0].completed).toBe(false);
+    await leaderCaller(processOneId).updateProgress({ id: shared.id, companyId, status: "completed" });
+    const third = await manager.createTask({ companyId, findingId: id, closureTask: "Tercera tarea sin vínculo" });
+    expect((await db.select().from(operationalFindings).where(eq(operationalFindings.id, id)))[0].completed).toBe(false);
+    await manager.deleteTask({ companyId, findingId: id, taskId: third.id });
+    expect((await db.select().from(operationalFindings).where(eq(operationalFindings.id, id)))[0].completed).toBe(true);
+    const schedule = await getConsolidatedScheduleActivities(processOneId);
+    expect(schedule.filter(r => [`linked-commitment-${original.id}`, `linked-commitment-${shared.id}`].includes(r.id))).toHaveLength(2);
+    await expect(manager.updateTask({ companyId, findingId: id, taskId: extra.id, completed: true } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(manager.deleteTask({ companyId, findingId: inspectionFindingId, taskId: extra.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(links.createLinks({ companyId, sourceType: "inspection_finding", sourceId: id, taskId: extra.id, processIds: [processOneId] })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(links.listSourceProgress({ companyId, sourceType: "audit_finding", sourceId: id, taskId: -extra.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(links.listSourceEvidence({ companyId, sourceType: "company_compliance", sourceId: id, taskId: extra.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(manager.listTasks({ companyId: companyId + 1, findingId: id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const leaderManagement = integrationRouter.createCaller({ user: null, manager: null, processLeader: { processLeaderId: firstLeaderAccountId, processId: processOneId, companyId }, req: {}, res: {} } as never).operationalFindings;
+    await expect(leaderManagement.createTask({ companyId, findingId: id, closureTask: "No autorizado" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await manager.delete({ companyId, id });
+    expect(await db.select().from(operationalFindingTasks).where(eq(operationalFindingTasks.findingId, id))).toHaveLength(0);
+  });
+
+  it("aísla las evidencias y retira una tarea adicional sin alterar la original ni sus vínculos", async () => {
+    const manager = managerCaller(), links = linkManagerCaller();
+    const { id } = await manager.create({ companyId, sourceType: "audit", sourceId: auditId, classification: "observation", finding: "Borrado acotado", closureTask: "Original conservada" });
+    const extra = await manager.createTask({ companyId, findingId: id, closureTask: "Adicional a retirar" });
+    await links.createLinks({ companyId, sourceType: "audit_finding", sourceId: id, processIds: [processOneId] });
+    await links.createLinks({ companyId, sourceType: "audit_finding", sourceId: id, taskId: extra.id, processIds: [processTwoId] });
+    const rows = await db.select().from(linkedCommitments).where(and(eq(linkedCommitments.companyId, companyId), eq(linkedCommitments.sourceId, id), eq(linkedCommitments.sourceType, "audit_finding")));
+    const original = rows.find(r => r.sourceSubId === id)!, second = rows.find(r => r.sourceSubId === -extra.id)!;
+    await db.insert(linkedCommitmentEvidence).values([original, second].map((r, i) => ({ companyId, linkedCommitmentId: r.id, fileName: `task-${i}.pdf`, fileKey: `test-only-task-${r.id}.pdf`, fileUrl: "/fixture", mimeType: "application/pdf" })));
+    expect((await links.listSourceEvidence({ companyId, sourceType: "audit_finding", sourceId: id })).map(e => e.fileName)).toEqual(["task-0.pdf"]);
+    expect((await links.listSourceEvidence({ companyId, sourceType: "audit_finding", sourceId: id, taskId: extra.id })).map(e => e.fileName)).toEqual(["task-1.pdf"]);
+    await manager.update({ companyId, id, finding: "Descripción compartida corregida" });
+    const updated = await db.select().from(linkedCommitments).where(and(eq(linkedCommitments.companyId, companyId), eq(linkedCommitments.sourceId, id)));
+    expect(updated.every(r => r.description === "Observación — Descripción compartida corregida")).toBe(true);
+    const preserved = updated.find(r => r.id === original.id)!;
+    await manager.deleteTask({ companyId, findingId: id, taskId: extra.id });
+    expect((await db.select().from(linkedCommitments).where(eq(linkedCommitments.id, original.id)))[0]).toEqual(preserved);
+    expect(await db.select().from(linkedCommitments).where(eq(linkedCommitments.id, second.id))).toHaveLength(0);
+    expect((await links.listSourceEvidence({ companyId, sourceType: "audit_finding", sourceId: id })).map(e => e.fileName)).toEqual(["task-0.pdf"]);
+    expect(await db.select().from(linkedCommitmentEvidence).where(eq(linkedCommitmentEvidence.linkedCommitmentId, second.id))).toHaveLength(0);
+    await manager.delete({ companyId, id });
+    expect(await db.select().from(linkedCommitmentEvidence).where(eq(linkedCommitmentEvidence.linkedCommitmentId, original.id))).toHaveLength(0);
   });
 });

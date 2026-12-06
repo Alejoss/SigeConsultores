@@ -117,6 +117,7 @@ export const ANNUAL_TABLE_MANIFEST: readonly AnnualTableManifest[] = [
   e('programActionBaselines','mixed',company,{parents:[{column:'programId',table:'managementPrograms'}],note:'Destination zero baseline, original immutable.'}),
   e('audits','preserve',company),
   e('operationalFindings','mixed',{kind:'finding'}),
+  e('operationalFindingTasks','mixed',company,{parents:[{column:'findingId',table:'operationalFindings'}],note:'Additional tasks only; original task remains on the finding. Preserve audit tasks and snapshot inspection tasks exactly.'}),
   e('operationalFindingBaselines','mixed',{kind:'finding'}),
   e('auditFiles','preserve',company,{parents:[{column:'auditId',table:'audits'}]}),
   e('inspections','empty',company),
@@ -143,6 +144,18 @@ export const COMMITMENT_SOURCE_TABLES: Readonly<Record<string, readonly [string,
   change_action:['changeManagementActions','changeManagementRecords'],
   company_compliance:['companyCompliances','companyCompliances'],
 };
+/** Negative sub-identities belong only to additional finding tasks. Original
+ * bindings keep their positive finding ID; no existing reference is rewritten. */
+export function commitmentSourceTables(row: { sourceType: string; sourceSubId?: unknown }): readonly [string, string] | undefined {
+  if (['audit_finding','inspection_finding'].includes(row.sourceType) && Number(row.sourceSubId) < 0) {
+    return ['operationalFindings','operationalFindingTasks'];
+  }
+  return COMMITMENT_SOURCE_TABLES[row.sourceType];
+}
+export function commitmentParentId(row: { sourceType: string; sourceSubId?: unknown }): number {
+  const id = Number(row.sourceSubId);
+  return ['audit_finding','inspection_finding'].includes(row.sourceType) && id < 0 ? -id : id;
+}
 export function namespaceTable(workspaceId: number, table: string): string {
   if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0 || !BUSINESS_TABLE_NAMES.includes(table)) throw new Error('Identidad de namespace anual inválida');
   const name = `aw_${workspaceId}_${table}`;

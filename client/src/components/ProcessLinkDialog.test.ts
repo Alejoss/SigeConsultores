@@ -14,6 +14,7 @@ const hooks = vi.hoisted(() => ({
 
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    useUtils: () => ({}),
     linkedCommitments: {
       listAssignableComplianceProcesses: { useQuery: hooks.compliance },
       listAssignableFindingProcesses: { useQuery: hooks.finding },
@@ -93,7 +94,7 @@ describe("ProcessLinkDialog target directory", () => {
       error: null,
     });
     hooks.createLinks.mockReturnValue({
-      mutate: hooks.mutate,
+      mutateAsync: hooks.mutate,
       isPending: false,
     });
   });

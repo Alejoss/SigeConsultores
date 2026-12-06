@@ -14,6 +14,7 @@ import { ActivePlanningCycleBadge } from "@/components/ActivePlanningCycleBadge"
 import { calculateStakeholderActionProgress } from "@shared/stakeholderActionProgress";
 import { ProcessQuickNavigation } from "@/components/ProcessQuickNavigation";
 import { getCompanyIdFromSession } from "@/lib/sessionScope";
+import { getProcessCharacterizationHref } from "@/lib/processQuickNavigation";
 
 
 // Componente de tooltip informativo al hacer clic
@@ -145,6 +146,8 @@ export default function ProcessStakeholderCriticality() {
     stakeholders: [],
   });
   const [isSaving, setIsSaving] = useState(false);
+  const [isReturning, setIsReturning] = useState(false);
+  const returningRef = useRef(false);
   const [processId, setProcessId] = useState<string>("");
   const [processName, setProcessName] = useState<string>("");
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -720,6 +723,17 @@ export default function ProcessStakeholderCriticality() {
 
 
   useAnnualExitGuard(beforeNavigate);
+  const handleBack = async () => {
+    if (returningRef.current) return;
+    returningRef.current = true;
+    setIsReturning(true);
+    try {
+      if (await beforeNavigate()) setLocation(getProcessCharacterizationHref(processId, navigationCompanyId));
+    } finally {
+      returningRef.current = false;
+      setIsReturning(false);
+    }
+  };
   const addStakeholder = () => {
     const newStakeholder: StakeholderCriticality = {
       id: generateUniqueId(),
@@ -1031,7 +1045,8 @@ export default function ProcessStakeholderCriticality() {
           </Button>
           <Button
             variant="outline"
-            onClick={() => setLocation("/process-characterization")}
+            onClick={handleBack}
+            disabled={isReturning}
             className="gap-2"
           >
             <ArrowLeft size={16} />

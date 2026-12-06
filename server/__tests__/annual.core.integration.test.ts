@@ -17,8 +17,8 @@ const suite = describe;
 // marks. Explicit seeds must not pull unrelated suites into our digest/cleanup.
 const C=998710001, OTHER=998710002, P=998710011, P2=998710012, EMPTY=998710013, ROW=998710201;
 const actor={role:'admin',accountId:998710021};
-const sourceTables=['companyInfo','policies','policyObjectives','strategicObjectives','strategicObjectiveMeasurementConfigs','strategicObjectiveMeasurements','processCharacterizations','processParticipants','participantWorkerAssignments','payrollEmployees','audits','operationalFindings','linkedCommitments','linkedCommitmentEvidence','companyCompliances','companyTrainings','trainingBackups','managementPrograms','programActions','programActionBaselines','inspections','processTacticalObjectives','processFODA','stakeholders','criticalityMatrix','documents'];
-const fixtureIds:Record<string,number[]>={accounts:[actor.accountId],companies:[C,OTHER],processes:[P,P2,EMPTY],...Object.fromEntries(sourceTables.map(t=>[t,[ROW]]))};
+const sourceTables=['companyInfo','policies','policyObjectives','strategicObjectives','strategicObjectiveMeasurementConfigs','strategicObjectiveMeasurements','processCharacterizations','processParticipants','participantWorkerAssignments','payrollEmployees','audits','operationalFindings','operationalFindingTasks','linkedCommitments','linkedCommitmentEvidence','companyCompliances','companyTrainings','trainingBackups','managementPrograms','programActions','programActionBaselines','inspections','processTacticalObjectives','processFODA','stakeholders','criticalityMatrix','documents'];
+const fixtureIds:Record<string,number[]>={accounts:[actor.accountId],companies:[C,OTHER],processes:[P,P2,EMPTY],...Object.fromEntries(sourceTables.map(t=>[t,[ROW]])),linkedCommitments:[ROW,ROW+1],linkedCommitmentEvidence:[ROW,ROW+1]};
 const createdRows=new Map<string,number[]>();
 const createdWorkspaceIds:number[]=[];
 let base:any,target:any;
@@ -109,8 +109,11 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await seed('participantWorkerAssignments','INSERT INTO participantWorkerAssignments(id,processParticipantId,payrollEmployeeId) VALUES(?,?,?)',[ROW,ROW,ROW]);
     await seed('audits','INSERT INTO audits(id,companyId,managementSystem,auditDate,closuresMajorNC) VALUES(?,?,?,?,?)',[ROW,C,'System','2026-04-01',2]);
     await seed('operationalFindings',"INSERT INTO operationalFindings(id,companyId,sourceType,sourceId,classification,finding,closureTask,completed) VALUES(?,?,'audit',?,'major_nc',?,?,1)",[ROW,C,ROW,'Historical finding','Historical closure']);
-    await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'completed')",[ROW,C,P,ROW,ROW,'Historical audit binding']);
-    await seed('linkedCommitmentEvidence','INSERT INTO linkedCommitmentEvidence(id,linkedCommitmentId,companyId,fileName,fileKey,fileUrl,mimeType) VALUES(?,?,?,?,?,?,\'application/pdf\')',[ROW,ROW,C,'fixture.pdf','uploads/annual-test/shared.pdf','/fixture']);
+    await seed('operationalFindingTasks','INSERT INTO operationalFindingTasks(id,companyId,findingId,closureTask,referenceResponsible,targetDate) VALUES(?,?,?,?,?,?)',[ROW,C,ROW,'Second historical closure','Other responsible','2026-12-12']);
+    await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'completed')",[ROW,C,P,ROW,ROW,'Historical audit binding'],[ROW]);
+    await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'completed')",[ROW+1,C,P,ROW,-ROW,'Second historical audit binding'],[ROW+1]);
+    await seed('linkedCommitmentEvidence','INSERT INTO linkedCommitmentEvidence(id,linkedCommitmentId,companyId,fileName,fileKey,fileUrl,mimeType) VALUES(?,?,?,?,?,?,\'application/pdf\')',[ROW,ROW,C,'fixture.pdf','uploads/annual-test/shared.pdf','/fixture'],[ROW]);
+    await seed('linkedCommitmentEvidence','INSERT INTO linkedCommitmentEvidence(id,linkedCommitmentId,companyId,fileName,fileKey,fileUrl,mimeType) VALUES(?,?,?,?,?,?,\'application/pdf\')',[ROW+1,ROW+1,C,'second.pdf','uploads/annual-test/task.pdf','/second'],[ROW+1]);
     await seed('companyCompliances',"INSERT INTO companyCompliances(id,companyId,requirement,obligationType,completed,completedMonths,evidencePdfKey) VALUES(?,?,?,'Legal','SI','1,2',?)",[ROW,C,'All corporate compliance','uploads/annual-test/compliance.pdf']);
     await seed('companyTrainings',"INSERT INTO companyTrainings(id,companyId,name,type,modality,conductedDate,actualAttendees,completed) VALUES(?,?,?,'Mandatoria','Presencial','2026-02-01',27,'SI')",[ROW,C,'Historical corporate training']);
     await seed('trainingBackups','INSERT INTO trainingBackups(id,trainingId,companyId,fileName,fileKey,fileUrl) VALUES(?,?,?,?,?,?)',[ROW,ROW,C,'training.pdf','uploads/annual-test/training.pdf','/fixture']);
@@ -140,7 +143,7 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
       await q(`DELETE FROM annualWorkspaces WHERE id IN (${placeholders}) AND companyId=?`,[...workspaceIds,C]);
     }
     // FK order and exact IDs only; never delete a whole high-ID interval.
-    for (const table of ['planningCycleDecisions','planningCycles','strategicObjectiveMeasurements','strategicObjectiveMeasurementConfigs','participantWorkerAssignments','processParticipants','linkedCommitmentEvidence','linkedCommitments','trainingBackups','programActionBaselines','programActions','documents','criticalityMatrix','stakeholders','processFODA','processTacticalObjectives','processCharacterizations','policyObjectives','policies','strategicObjectives','companyInfo','operationalFindings','audits','companyCompliances','companyTrainings','managementPrograms','inspections','payrollEmployees','processes','companies','accounts']) {
+    for (const table of ['planningCycleDecisions','planningCycles','strategicObjectiveMeasurements','strategicObjectiveMeasurementConfigs','participantWorkerAssignments','processParticipants','linkedCommitmentEvidence','linkedCommitments','trainingBackups','programActionBaselines','programActions','documents','criticalityMatrix','stakeholders','processFODA','processTacticalObjectives','processCharacterizations','policyObjectives','policies','strategicObjectives','companyInfo','operationalFindingTasks','operationalFindings','audits','companyCompliances','companyTrainings','managementPrograms','inspections','payrollEmployees','processes','companies','accounts']) {
       const ids=createdRows.get(table);
       if (ids?.length) await q(`DELETE FROM ${quoteIdentifier(table)} WHERE id IN (${ids.map(()=>'?').join(',')})`,ids);
     }
@@ -156,7 +159,8 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     target=await createAnnualWorkspace({companyId:C,year:2027,sourceYear:2026,strategy:{...PRESERVE_STRATEGY},actor});
     expect((await getWorkspaceForScope(C,2026)).storage).toBe('base');expect((await getWorkspaceForScope(C,2026)).status).toBe('open');
     const t=(name:string)=>quoteIdentifier(namespaceTable(target.id,name));
-    for (const name of ['audits','companyCompliances','companyTrainings','trainingBackups','linkedCommitments','linkedCommitmentEvidence']) expect(await q(`SELECT * FROM ${t(name)} WHERE id=?`,[ROW])).toEqual(await q(`SELECT * FROM ${quoteIdentifier(name)} WHERE id=?`,[ROW]));
+    for (const name of ['audits','operationalFindings','operationalFindingTasks','companyCompliances','companyTrainings','trainingBackups','linkedCommitments','linkedCommitmentEvidence']) expect(await q(`SELECT * FROM ${t(name)} WHERE id=?`,[ROW])).toEqual(await q(`SELECT * FROM ${quoteIdentifier(name)} WHERE id=?`,[ROW]));
+    for (const name of ['linkedCommitments','linkedCommitmentEvidence']) expect(await q(`SELECT * FROM ${t(name)} WHERE id=?`,[ROW+1])).toEqual(await q(`SELECT * FROM ${quoteIdentifier(name)} WHERE id=?`,[ROW+1]));
     for (const name of ['programActions','inspections','inspectionFiles','strategicObjectiveMeasurements','participantWorkerKpiValues','processTacticalObjectives']) expect(await q(`SELECT * FROM ${t(name)}`)).toEqual([]);
     expect(await q(`SELECT id FROM ${t('processes')} WHERE companyId=?`,[OTHER])).toHaveLength(0);
     expect((await q(`SELECT plannedActions,completedActions,planFileKey FROM ${t('managementPrograms')}`))[0]).toEqual({plannedActions:0,completedActions:0,planFileKey:'uploads/annual-test/plan.pdf'});

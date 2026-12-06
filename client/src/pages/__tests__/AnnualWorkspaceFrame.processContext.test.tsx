@@ -43,6 +43,31 @@ describe("barra anual universal", () => {
   it("pending conserva acceso a mapa y organización, sin montar matrices ni fallback 2026", () => {
     mocks.pending = true; mount(); expect(screen.getByText("Proceso pendiente de incorporación en 2026")).toBeTruthy(); expect(screen.queryByText("Matriz existente")).toBeNull(); expect(screen.getByRole("button", { name: "Ver mapa de procesos" })).toBeTruthy(); expect(screen.getByRole("button", { name: "Ver organización" })).toBeTruthy();
   });
+  it("volver con proceso explícito no usa una selección vieja que produciría el aviso anual equivocado", () => {
+    mocks.route = "/process-characterization";
+    localStorage.setItem("selectedProcessId", "999");
+    window.history.replaceState(null, "", "/process-characterization?processId=11&companyId=7&managementYear=2026");
+    mount();
+    expect(screen.getByText("Matriz existente")).toBeTruthy();
+    expect(screen.queryByText("Proceso pendiente de incorporación en 2026")).toBeNull();
+    expect(localStorage.getItem("selectedProcessId")).toBe("999");
+  });
+  it("una jefatura que consulta otro proceso regresa a ese proceso y no al de su sesión", () => {
+    mocks.route = "/process-characterization";
+    localStorage.setItem("processLeaderSession", JSON.stringify({ processId: 10, companyId: 7 }));
+    window.history.replaceState(null, "", "/process-characterization?processId=11&companyId=7&managementYear=2026");
+    mount();
+    expect(screen.getByText("Matriz existente")).toBeTruthy();
+    expect(screen.queryByText("Proceso pendiente de incorporación en 2026")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("processLeaderSession")!).processId).toBe(10);
+  });
+  it("la ruta de regreso no elimina la protección de un proceso realmente pendiente", () => {
+    mocks.route = "/process-characterization"; mocks.pending = true;
+    window.history.replaceState(null, "", "/process-characterization?processId=11&companyId=7&managementYear=2026");
+    mount();
+    expect(screen.getByText("Proceso pendiente de incorporación en 2026")).toBeTruthy();
+    expect(screen.queryByText("Matriz existente")).toBeNull();
+  });
   it("additional process Solo consulta disables fields/actions globally while preserving downloads", async () => {
     mocks.readonly = true; mount();
     expect(screen.getByText(/Acceso de Solo consulta/)).toBeTruthy();
