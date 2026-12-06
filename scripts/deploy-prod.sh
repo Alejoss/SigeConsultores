@@ -44,6 +44,10 @@ fi
 
 COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.prod.yml)
 
+echo "Current application status before deployment (read-only diagnostics):"
+"${COMPOSE[@]}" ps app || true
+"${COMPOSE[@]}" logs app --tail 60 || true
+
 echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
 
 # La cache e imágenes Docker que no utiliza ningún contenedor pueden crecer entre
@@ -110,6 +114,22 @@ sha256sum "$BACKUP_FILE" | tee "${BACKUP_FILE}.sha256"
 echo "Pre-deployment backup verified."
 
 "${COMPOSE[@]}" up -d app
+echo "Waiting for the application HTTP endpoint after startup..."
+APP_READY=0
+for _ in $(seq 1 60); do
+  if "${COMPOSE[@]}" exec -T app node -e 'fetch("http://127.0.0.1:" + (process.env.PORT || "3000") + "/api/auth/session/me", { signal: AbortSignal.timeout(3000) }).then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))' >/dev/null 2>&1; then
+    APP_READY=1
+    break
+  fi
+  sleep 2
+done
+"${COMPOSE[@]}" ps app || true
+"${COMPOSE[@]}" logs app --tail 100 || true
+if [ "$APP_READY" -ne 1 ]; then
+  echo "Application HTTP health check failed; deployment is NOT successful." >&2
+  exit 1
+fi
+echo "Application HTTP health verified."
 docker image prune -f
 
 echo "Deployment finished (image: ${APP_IMAGE})"
