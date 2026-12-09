@@ -94,9 +94,26 @@ Los procedimientos `onlineCourses.retireWorker` y `onlineCourses.reinstateWorker
 
 La migración `0101_course_worker_retirement.sql` es aditiva: añade dos columnas opcionales; los registros existentes quedan activos (`NULL`). No contiene borrados, cambios de identificador ni modificaciones a datos de otros módulos.
 
+## Lectura por páginas y recuperación de posición
+
+El visor de `/modulo/:id` muestra una página de lectura a la vez: **objetivo e introducción**, cada elemento de **bloques**, **cierre**, **ejemplo**, **lecturas** y **nota**. Las secciones opcionales vacías no generan páginas. El formato JSON no cambia y las capacitaciones ya cargadas usan directamente sus mismos campos `t` y `html`, sin volver a subirlas.
+
+Al pie aparecen **Anterior** y **Siguiente**; en la última página de lectura aparece **Ir a la evaluación**. El indicador **Página X de Y** y su barra permanecen visibles durante la lectura. La evaluación es una pantalla separada y no cuenta como una página de contenido. Recorrer el material no equivale a aprobar: se conserva el requisito de 80% y los certificados existentes.
+
+La posición de cada trabajador se guarda en el servidor al navegar, por capacitación y versión del contenido. La interfaz espera la confirmación antes de cambiar de página y muestra el error sin sacar al trabajador si falla el guardado. Se puede regresar a páginas ya recorridas; el servidor rechaza saltos a páginas aún no alcanzadas y evaluaciones antes del final. Si cambia el contenido o las preguntas, se reinicia la posición de lectura de esa versión, sin borrar resultados ni certificados anteriores. La selección de capacitación y la preferencia de numeración usan además almacenamiento local separado por identidad; el servidor conserva la última capacitación recorrida para recuperar la selección en otro navegador.
+
+La vista previa administrativa conserva la posición únicamente en ese navegador: no escribe avances del personal, resultados ni certificados. El trabajador puede activar o desactivar **Numerar títulos de bloques**, sin modificar los títulos originales del JSON.
+
+El HTML de lectura se reconstruye mediante una lista permitida de elementos y estilos. Admite tarjetas con estilos inline acotados, listas `ul`/`ol`/`li`, enlaces seguros y respuestas desplegables `details`/`summary`. No ejecuta scripts, atributos de eventos, formularios ni contenido incrustado; las clases CSS y reglas globales arbitrarias del archivo no se incorporan. Los enlaces se abren en una pestaña nueva sin acceso a la pestaña del curso.
+
+La tabla nueva `courseLessonReadingProgress` es independiente y compartida entre años. El bootstrap `scripts/course-reading-additive-schema.mjs`, incluido y verificado en la imagen final de Docker, crea únicamente esa tabla vacía y valida su estructura; no modifica las tablas ni los registros existentes. La lectura cuenta como historial a efectos del retiro seguro de contenido.
+
 ## Pruebas
 
 - `server/__tests__/sessionCookie.test.ts`: dominio de la cookie y limpieza de la copia antigua.
 - `server/__tests__/onlineCourses.test.ts`: destinos permitidos del enlace de continuación y URL de salida.
 - `server/__tests__/onlineCourses.integration.test.ts` (MySQL): ingreso al catálogo con la sesión de ISGE 360, vista de administrador sin guardar avance, edición del código por gerente y administrador, rechazo a jefe de proceso, flujo completo de cursos y certificados, y retiro seguro: archivado cuando existe historial, eliminación de borradores y aislamiento por propietario.
 - `server/__tests__/onlineCourseManagementAccess.integration.test.ts` (MySQL): autorización y revocación del Jefe, aislamiento por empresa, suspensión y selección explícita cuando una cuenta tiene dos empresas autorizadas.
+- `client/src/pages/online-courses/CourseViewerPage.test.tsx`: páginas, guardado confirmado, recuperación, aislamiento de identidades y vista previa.
+- `client/src/pages/online-courses/CourseLessonHtml.test.tsx`: listas, enlaces y desplegables; exclusión de HTML y estilos peligrosos.
+- `server/__tests__/courseReadingSchema.test.ts`: compatibilidad del modelo con JSON anterior, posiciones y bootstrap aditivo empaquetado.

@@ -1,3 +1,4 @@
+import { buildCourseLessonPages } from "@shared/courseLessonPages";
 import { assertCanonicalFixtureDatabase, createCanonicalChiefFixtures } from "./helpers/canonicalChiefFixtures";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import bcrypt from "bcryptjs";
@@ -17,6 +18,7 @@ import {
   courseFieldCertificates,
   courseFields,
   courseLessons,
+  courseLessonReadingProgress,
   courseModuleAccess,
   courseModuleCertificates,
   courseModuleVisits,
@@ -48,7 +50,7 @@ const passing = ["a", "a", "a", "a", "b"];
 const failing = ["b", "b", "b", "b", "a"];
 
 function lessonFile(title: string) {
-  return { title, objetivo: "Objetivo de prueba", icono: "escudo", preguntas: questions };
+  return { title, objetivo: "Objetivo de prueba", intro: "Introducción", bloques: [{t:"Primer caso",html:"<p>Contenido</p>"},{t:"Segundo caso",html:"<p>Más contenido</p>"}], cierre:"Cierre", ejemplo:"Ejemplo", lecturas:"Lecturas", nota:"Nota", icono: "escudo", preguntas: questions };
 }
 
 function harness() {
@@ -71,6 +73,12 @@ function harness() {
       } as never);
     },
   };
+}
+
+async function readAll(api: ReturnType<ReturnType<typeof harness>["caller"]>, moduleId: number, lessonId: number) {
+  const view = await api.module({moduleId});
+  const lesson = view.lessons.find(row => row.id === lessonId)!;
+  for(let pageIndex=0;pageIndex<=buildCourseLessonPages(lesson).length;pageIndex++) await api.saveReadingPosition({lessonId,contentVersion:lesson.contentVersion,pageIndex});
 }
 
 function regCodesCaller(ctx: { user?: { id: number; role: "admin" | "user" }; manager?: unknown; processLeader?: unknown }) {
@@ -156,6 +164,7 @@ describe("online courses flow", () => {
     const moduleIds = [...modules.map(moduleRow => moduleRow.id), privateModuleId, closedModuleId].filter(id => id > 0);
     const fieldIds = [...catalogFieldIds, ...privateFields.map(field => field.id)].filter(id => id > 0);
     if (workerIds.length) {
+      await db.delete(courseLessonReadingProgress).where(inArray(courseLessonReadingProgress.workerId, workerIds));
       await db.delete(courseResults).where(inArray(courseResults.workerId, workerIds));
       await db.delete(courseModuleCertificates).where(inArray(courseModuleCertificates.workerId, workerIds));
       await db.delete(courseFieldCertificates).where(inArray(courseFieldCertificates.workerId, workerIds));
@@ -285,6 +294,34 @@ describe("online courses flow", () => {
     expect(opened.lessons[0].questions.every(question => !("correct" in question))).toBe(true);
     await expect(worker.caller().evaluate({ lessonId: secondLessonId, answers: passing })).rejects.toThrow(/módulo anterior/);
 
+    // Reading must not create an attempt, score, or approval; direct jumps are rejected.
+    const first = opened.lessons[0];
+    await expect(worker.caller().evaluate({lessonId:firstLessonId,answers:passing})).rejects.toThrow(/recorrido/);
+    await expect(worker.caller().saveReadingPosition({lessonId:firstLessonId,contentVersion:first.contentVersion,pageIndex:3})).rejects.toThrow(/orden/);
+    await expect(worker.caller().saveReadingPosition({lessonId:firstLessonId,contentVersion:"0".repeat(64),pageIndex:1})).rejects.toThrow(/cambió/);
+    await worker.caller().saveReadingPosition({lessonId:firstLessonId,contentVersion:first.contentVersion,pageIndex:1});
+    await worker.caller().saveReadingPosition({lessonId:firstLessonId,contentVersion:first.contentVersion,pageIndex:0});
+    const resumed=await worker.caller().module({moduleId:firstModuleId});
+    expect(resumed.lessons[0].readingPosition).toMatchObject({pageIndex:0,furthestPage:1});
+    expect(resumed.lessons[0].result).toBeNull();
+    const independent = harness();
+    await independent.caller().register({cedula:`R${workerCedula}`,nombre:"Lector independiente",password:"clave123",codigo:regCode});
+    const otherView=await independent.caller().module({moduleId:firstModuleId});
+    expect(otherView.readingIdentity).not.toBe(resumed.readingIdentity);
+    expect(otherView.lessons[0].readingPosition).toMatchObject({pageIndex:0,furthestPage:0});
+    const staffPosition=await admin.caller().saveReadingPosition({lessonId:firstLessonId,contentVersion:first.contentVersion,pageIndex:2});
+    expect(staffPosition.pageIndex).toBe(2);
+    expect((await admin.caller().module({moduleId:firstModuleId})).lessons[0].readingPosition).toBeNull();
+    const originalLesson=(await db.select().from(courseLessons).where(eq(courseLessons.id,firstLessonId)))[0];
+    await db.update(courseLessons).set({contentJson:JSON.stringify({...JSON.parse(originalLesson.contentJson),intro:'Introducción actualizada de fixture'})}).where(eq(courseLessons.id,firstLessonId));
+    const changed=(await worker.caller().module({moduleId:firstModuleId})).lessons[0];
+    expect(changed.contentVersion).not.toBe(first.contentVersion);
+    expect(changed.readingPosition).toMatchObject({pageIndex:0,furthestPage:0});
+    await expect(worker.caller().saveReadingPosition({lessonId:firstLessonId,contentVersion:first.contentVersion,pageIndex:1})).rejects.toThrow(/cambió/);
+    await worker.caller().saveReadingPosition({lessonId:firstLessonId,contentVersion:changed.contentVersion,pageIndex:1});
+    await db.update(courseLessons).set({contentJson:originalLesson.contentJson}).where(eq(courseLessons.id,firstLessonId));
+    expect((await worker.caller().module({moduleId:firstModuleId})).lessons[0].readingPosition).toMatchObject({pageIndex:0,furthestPage:0});
+    await readAll(worker.caller(),firstModuleId,firstLessonId);
     const failed = await worker.caller().evaluate({ lessonId: firstLessonId, answers: failing });
     expect(failed.passed).toBe(false);
     await expect(worker.caller().certificate({ kind: "capacitacion", id: firstLessonId })).rejects.toThrow(/no disponible/);
@@ -293,7 +330,13 @@ describe("online courses flow", () => {
     expect(passed.scoreTenths).toBe(100);
     const lessonCertificate = await worker.caller().certificate({ kind: "capacitacion", id: firstLessonId });
     expect(lessonCertificate.code.startsWith("CAP-")).toBe(true);
+    const approvedRow=(await db.select().from(courseResults).where(eq(courseResults.lessonId,firstLessonId)))[0];
+    await db.delete(courseLessonReadingProgress).where(eq(courseLessonReadingProgress.workerId,approvedRow.workerId));
+    expect(await worker.caller().evaluate({lessonId:firstLessonId,answers:failing})).toMatchObject({passed:true,scoreTenths:100,alreadyPassed:true});
+    expect((await db.select().from(courseResults).where(eq(courseResults.lessonId,firstLessonId)))[0]).toEqual(approvedRow);
+    expect((await worker.caller().certificate({kind:'capacitacion',id:firstLessonId})).code).toBe(lessonCertificate.code);
 
+    await readAll(worker.caller(),secondModuleId,secondLessonId);
     const second = await worker.caller().evaluate({ lessonId: secondLessonId, answers: passing });
     expect(second.passed).toBe(true);
     const moduleCertificate = await worker.caller().certificate({ kind: "modulo", id: secondModuleId });

@@ -42,7 +42,7 @@ export const ANNUAL_TABLE_MANIFEST: readonly AnnualTableManifest[] = [
     'companyModuleCustomization','companyManagers','processOwnerInvitations','processOwners',
     'aiQueryAudit','recoveryAudit','courseFields','courseModules','courseLessons',
     'courseCompanySettings','courseModuleAccess','courseWorkerOverrides','courseModuleVisits',
-    'courseWorkers','courseSessions','courseResults','courseModuleCertificates','courseFieldCertificates',
+    'courseLessonReadingProgress','courseWorkers','courseSessions','courseResults','courseModuleCertificates','courseFieldCertificates',
   ].map(t => e(t, 'shared', undefined, { note: 'Canonical identity/auth/access/control/course; never clone or reset.' })),
   e('companyInfo','strategy',company),
   e('companyValues','strategy',company,{json:['value']}),

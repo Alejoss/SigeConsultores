@@ -17,6 +17,7 @@ import {
   type LessonContent,
   type LessonQuestion,
 } from "@shared/onlineCourses";
+import { buildCourseLessonPages, normalizeCourseReadingPosition } from "@shared/courseLessonPages";
 import { getDb } from "../db";
 import { findActiveAuthSessionByPlainToken, setAuthSessionCourseCompany } from "../authSessionRepository";
 import {
@@ -28,6 +29,7 @@ import {
   courseFieldCertificates,
   courseFields,
   courseLessons,
+  courseLessonReadingProgress,
   courseModuleAccess,
   courseModuleCertificates,
   courseModuleVisits,
@@ -181,6 +183,46 @@ function parseQuestions(raw: string): LessonQuestion[] {
 
 function parseContent(raw: string): LessonContent {
   return JSON.parse(raw) as LessonContent;
+}
+
+function readingVersion(lesson: { contentJson: string; questionsJson: string }): string {
+  return createHash("sha256").update(JSON.stringify([lesson.contentJson, lesson.questionsJson])).digest("hex");
+}
+function readingIdentity(actor: CourseActor): string {
+  return createHash("sha256").update(actor.role === "worker" ? `worker:${actor.companyId}:${actor.workerId}` : `staff:${actor.role}:${actor.accountId}`).digest("hex");
+}
+
+/** Resolves the existing access gates before touching independent reading state. */
+export async function saveReadingPosition(actor: CourseActor, input: { lessonId: number; contentVersion: string; pageIndex: number }) {
+  if (!Number.isInteger(input.pageIndex) || input.pageIndex < 0) fail("BAD_REQUEST", "Página no válida.");
+  const db = await database();
+  const [lesson] = await db.select().from(courseLessons).where(and(eq(courseLessons.id, input.lessonId), isNull(courseLessons.archivedAt))).limit(1);
+  if (!lesson) fail("NOT_FOUND", "Capacitación no encontrada.");
+  const [moduleRow] = await db.select().from(courseModules).where(and(eq(courseModules.id, lesson.moduleId), isNull(courseModules.archivedAt))).limit(1);
+  const companyId = actor.role === "worker" ? actor.companyId : previewCompanyId(actor);
+  if (!moduleRow || !(await visibleField(db, companyId, moduleRow.fieldId))) fail("FORBIDDEN", "No tienes acceso a esta capacitación.");
+  const contentVersion = readingVersion(lesson);
+  const count = buildCourseLessonPages(parseContent(lesson.contentJson)).length;
+  if (contentVersion !== input.contentVersion) fail("CONFLICT", "La capacitación cambió. Recarga para recuperar su contenido actualizado.");
+  if (input.pageIndex > count) fail("BAD_REQUEST", "Página no válida.");
+  if (actor.role !== "worker") return { contentVersion, pageIndex: input.pageIndex, furthestPage: input.pageIndex };
+  await assertActiveWorker(db, actor);
+  const gate = await moduleGate(db, actor, moduleRow);
+  if (gate.state !== "disponible" && gate.state !== "aprobado") fail("FORBIDDEN", gate.reason || "Módulo no disponible.");
+  const ordered = await db.select({ id: courseLessons.id }).from(courseLessons).where(and(eq(courseLessons.moduleId, lesson.moduleId), isNull(courseLessons.archivedAt))).orderBy(asc(courseLessons.sortOrder), asc(courseLessons.id));
+  const index = ordered.findIndex(row => row.id === lesson.id);
+  if (index > 0 && !(await lessonPassed(db, actor.workerId, ordered[index - 1].id)) && !(await lessonPassed(db, actor.workerId, lesson.id))) fail("FORBIDDEN", "Aprueba primero la capacitación anterior.");
+  return db.transaction(async tx => {
+    // Same worker lock used by retirement/login; serializes first inserts and tabs.
+    const [worker] = await tx.select().from(courseWorkers).where(and(eq(courseWorkers.id, actor.workerId), eq(courseWorkers.companyId, actor.companyId))).for("update");
+    if (!worker || worker.retiredAt) fail("FORBIDDEN", "Inscripción no activa.");
+    const [old] = await tx.select().from(courseLessonReadingProgress).where(and(eq(courseLessonReadingProgress.workerId, actor.workerId), eq(courseLessonReadingProgress.lessonId, lesson.id)));
+    const position = normalizeCourseReadingPosition(old, contentVersion, count);
+    if (input.pageIndex > position.furthestPage + 1) fail("FORBIDDEN", "Recorre las páginas en orden antes de continuar.");
+    const next = { contentVersion, pageIndex: input.pageIndex, furthestPage: Math.max(position.furthestPage, input.pageIndex) };
+    await tx.insert(courseLessonReadingProgress).values({ workerId: actor.workerId, lessonId: lesson.id, ...next, updatedAt: new Date() }).onDuplicateKeyUpdate({ set: { ...next, updatedAt: new Date() } });
+    return next;
+  });
 }
 
 function certCode(prefix: string, seed: string): string {
@@ -805,7 +847,12 @@ async function staffModule(actor: StaffActor, moduleId: number) {
   const lessons = await db.select().from(courseLessons).where(and(eq(courseLessons.moduleId, moduleId), isNull(courseLessons.archivedAt))).orderBy(asc(courseLessons.sortOrder), asc(courseLessons.id));
   return {
     module: { id: moduleRow.id, name: moduleRow.name, field: field.name, fieldId: field.id },
+    preview: true,
+    readingIdentity: readingIdentity(actor),
+    resumeLessonId: null as number | null,
     lessons: lessons.map(lesson => ({
+      contentVersion: readingVersion(lesson),
+      readingPosition: null,
       id: lesson.id,
       number: lesson.number,
       title: lesson.title,
@@ -833,6 +880,8 @@ export async function workerModule(actor: CourseActor, moduleId: number) {
     .values({ workerId: actor.workerId, moduleId, firstAccessAt: new Date(), lastAccessAt: new Date() })
     .onDuplicateKeyUpdate({ set: { lastAccessAt: new Date() } });
   const lessons = await db.select().from(courseLessons).where(and(eq(courseLessons.moduleId, moduleId), isNull(courseLessons.archivedAt))).orderBy(asc(courseLessons.sortOrder), asc(courseLessons.id));
+  const positions = await db.select().from(courseLessonReadingProgress).where(eq(courseLessonReadingProgress.workerId, actor.workerId));
+  const positionsByLesson = new Map(positions.map(position => [position.lessonId, position]));
   const payload = [];
   for (const lesson of lessons) {
     const result = await db
@@ -847,6 +896,8 @@ export async function workerModule(actor: CourseActor, moduleId: number) {
       .where(and(eq(courseResults.workerId, actor.workerId), eq(courseResults.lessonId, lesson.id)))
       .limit(1);
     payload.push({
+      contentVersion: readingVersion(lesson),
+      readingPosition: normalizeCourseReadingPosition(positionsByLesson.get(lesson.id), readingVersion(lesson), buildCourseLessonPages(parseContent(lesson.contentJson)).length),
       id: lesson.id,
       number: lesson.number,
       title: lesson.title,
@@ -862,6 +913,9 @@ export async function workerModule(actor: CourseActor, moduleId: number) {
     .limit(1);
   return {
     module: { id: moduleRow.id, name: moduleRow.name, field: field.name, fieldId: field.id },
+    preview: false,
+    readingIdentity: readingIdentity(actor),
+    resumeLessonId: positions.filter(position => lessons.some(lesson => lesson.id === position.lessonId)).sort((a,b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0]?.lessonId || null,
     lessons: payload,
     moduleCertificate: certificate[0]?.code || null,
   };
@@ -915,6 +969,9 @@ export async function evaluateLesson(actor: CourseActor, input: { lessonId: numb
       detail,
     };
   }
+  const [reading] = await db.select().from(courseLessonReadingProgress).where(and(eq(courseLessonReadingProgress.workerId, actor.workerId), eq(courseLessonReadingProgress.lessonId, lesson.id))).limit(1);
+  const count = buildCourseLessonPages(parseContent(lesson.contentJson)).length;
+  if (!reading || reading.contentVersion !== readingVersion(lesson) || reading.furthestPage < count) fail("FORBIDDEN", "Completa el recorrido de lectura antes de evaluar.");
   const attempts = (previous[0]?.attempts || 0) + 1;
   const code = graded.passed ? certCode("CAP", `${actor.workerId}:${lesson.id}`) : null;
   await db
@@ -1476,6 +1533,8 @@ export type CourseContentKind = "campo" | "modulo" | "capacitacion";
 
 async function contentHasHistory(db: Db, lessonIds: number[], moduleIds: number[], fieldIds: number[]) {
   if (lessonIds.length) {
+    const reading = await db.select({ lessonId: courseLessonReadingProgress.lessonId }).from(courseLessonReadingProgress).where(inArray(courseLessonReadingProgress.lessonId, lessonIds)).limit(1);
+    if (reading.length) return true;
     const results = await db.select({ lessonId: courseResults.lessonId }).from(courseResults).where(inArray(courseResults.lessonId, lessonIds)).limit(1);
     if (results.length) return true;
   }

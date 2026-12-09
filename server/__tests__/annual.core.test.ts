@@ -13,8 +13,9 @@ describe('annual core manifest and preservation',()=> {
     const schema=readFileSync(new URL('../../drizzle/schema.ts',import.meta.url),'utf8');
     const names=Array.from(schema.matchAll(/mysqlTable\(\s*["']([^"']+)["']/g)).map(m=>m[1]).filter(t=>!t.startsWith('annual'));
     const teamTables=['companyTeamModuleAccess','companyTeamProcessAccess','companyTeamAccessAudit'];
-    expect(names.filter(name=>!teamTables.includes(name) && name!=='operationalFindingTasks')).toHaveLength(125);
-    expect(ANNUAL_TABLE_MANIFEST).toHaveLength(126+teamTables.length);
+    const additionalTables=['operationalFindingTasks','courseLessonReadingProgress'];
+    expect(names.filter(name=>!teamTables.includes(name) && !additionalTables.includes(name))).toHaveLength(125);
+    expect(ANNUAL_TABLE_MANIFEST).toHaveLength(125+additionalTables.length+teamTables.length);
     expect(new Set(ANNUAL_TABLE_MANIFEST.map(t=>t.table)).size).toBe(names.length);
     expect(new Set(ANNUAL_TABLE_MANIFEST.map(t=>t.table))).toEqual(new Set(names));
     expect(BUSINESS_TABLE_NAMES.every(t=>ANNUAL_TABLE_MANIFEST.find(m=>m.table===t)?.ownership)).toBe(true);
@@ -23,6 +24,8 @@ describe('annual core manifest and preservation',()=> {
       expect(BUSINESS_TABLE_NAMES).not.toContain(table);
       expect(()=>namespaceTable(10,table)).toThrow();
     }
+    expect(ANNUAL_TABLE_MANIFEST.find(m=>m.table==='courseLessonReadingProgress')?.policy).toBe('shared');
+    expect(()=>namespaceTable(10,'courseLessonReadingProgress')).toThrow();
     for (const t of names.filter(t=>t.startsWith('course') || t.startsWith('planningCycle'))) expect(BUSINESS_TABLE_NAMES).not.toContain(t);
     for (const t of ['accounts','companies','auth_sessions','account_roles']) expect(BUSINESS_TABLE_NAMES).not.toContain(t);
   });
