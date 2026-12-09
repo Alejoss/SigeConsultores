@@ -1,3 +1,4 @@
+import { buildCourseLessonPages } from "@shared/courseLessonPages";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -16,6 +17,7 @@ import {
   courseFieldCertificates,
   courseFields,
   courseLessons,
+  courseLessonReadingProgress,
   courseModuleAccess,
   courseModuleCertificates,
   courseModuleVisits,
@@ -90,6 +92,10 @@ function browser(initialCookie = "") {
   };
 }
 
+async function readAll(session: ReturnType<typeof browser>, moduleId: number) {
+  const view=await session.caller().module({moduleId});
+  for(const lesson of view.lessons) for(let pageIndex=0;pageIndex<=buildCourseLessonPages(lesson).length;pageIndex++) await session.caller().saveReadingPosition({lessonId:lesson.id,contentVersion:lesson.contentVersion,pageIndex});
+}
 type Browser = ReturnType<typeof browser>;
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type CompanyOverview = Awaited<ReturnType<ReturnType<Browser["caller"]>["companyOverview"]>>;
@@ -577,7 +583,7 @@ describe("retiro seguro de trabajadores de cursos (MySQL local)", () => {
     await managerA
       .caller()
       .setOverride({ workerId, moduleId: publicModuleId, value: "abrir" });
-    await worker.caller().module({ moduleId: publicModuleId });
+    await readAll(worker, publicModuleId);
     expect(
       await worker
         .caller()
@@ -588,14 +594,14 @@ describe("retiro seguro de trabajadores de cursos (MySQL local)", () => {
         .caller()
         .evaluate({ lessonId: publicLessonId, answers: passing })
     ).toMatchObject({ passed: true, scoreTenths: 100 });
-    await worker.caller().module({ moduleId: privateModuleId });
+    await readAll(worker, privateModuleId);
     expect(
       await worker
         .caller()
         .evaluate({ lessonId: privateLessonId, answers: passing })
     ).toMatchObject({ passed: true });
     await worker.caller().module({ moduleId: visitModuleId });
-    await otherWorker.caller().module({ moduleId: publicModuleId });
+    await readAll(otherWorker, publicModuleId);
     expect(
       await otherWorker
         .caller()
@@ -626,6 +632,7 @@ describe("retiro seguro de trabajadores de cursos (MySQL local)", () => {
       : [];
     const workerIds = workers.map(row => row.id);
     if (workerIds.length) {
+      await db.delete(courseLessonReadingProgress).where(inArray(courseLessonReadingProgress.workerId, workerIds));
       await db
         .delete(courseResults)
         .where(inArray(courseResults.workerId, workerIds));

@@ -12,6 +12,7 @@ import {
   createCourseModule,
   removeCourseContent,
   evaluateLesson,
+  saveReadingPosition,
   exportCompanyCsv,
   loginCourse,
   logoutCourse,
@@ -93,6 +94,10 @@ export const onlineCoursesRouter = router({
   module: publicProcedure
     .input(z.object({ moduleId: z.number().int() }))
     .query(async ({ ctx, input }) => workerModule(await actorFrom(ctx), input.moduleId)),
+
+  saveReadingPosition: publicProcedure
+    .input(z.object({ lessonId: z.number().int().positive(), contentVersion: z.string().regex(/^[a-f0-9]{64}$/), pageIndex: z.number().int().min(0).max(100000) }))
+    .mutation(async ({ ctx, input }) => saveReadingPosition(await actorFrom(ctx), input)),
 
   evaluate: publicProcedure
     .input(z.object({ lessonId: z.number().int(), answers: z.array(z.string()) }))

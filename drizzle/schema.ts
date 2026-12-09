@@ -3156,6 +3156,16 @@ export const courseModuleVisits = mysqlTable(
   })
 );
 
+/** Independent reading positions; never used as grades or certificates. */
+export const courseLessonReadingProgress = mysqlTable("courseLessonReadingProgress", {
+  workerId: int("workerId").notNull(),
+  lessonId: int("lessonId").notNull(),
+  contentVersion: varchar("contentVersion", { length: 64 }).notNull(),
+  pageIndex: int("pageIndex").notNull().default(0),
+  furthestPage: int("furthestPage").notNull().default(0),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({ pk: primaryKey({ columns: [table.workerId, table.lessonId] }) }));
+
 export const courseWorkers = mysqlTable(
   "courseWorkers",
   {
