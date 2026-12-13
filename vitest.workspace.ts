@@ -14,6 +14,8 @@ const alias = {
 };
 
 const clientDomTests = [
+  "client/src/components/PasswordInput.test.tsx",
+  "client/src/pages/ManagerEditProfile.test.tsx",
   "client/src/components/__tests__/TolerableMarginFields.test.tsx",
   "client/src/pages/__tests__/ProcessFODA.policyLinks.test.tsx",
   "client/src/components/__tests__/ProcessMapFileActions.test.tsx",

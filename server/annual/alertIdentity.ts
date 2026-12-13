@@ -8,7 +8,7 @@ export function annualActivityIdentity(activity: ConsolidatedScheduleActivity): 
   if (!nav) return `${activity.type}:${activity.id}`;
   switch (nav.destination) {
     case "stakeholder": return `stakeholder:${nav.criticalityId}`;
-    case "foda": return `foda:${nav.fodaRecordId}:${nav.fodaRowId ?? nav.fodaRowIndex}`;
+    case "foda": return `foda:${nav.fodaRecordId}:${nav.fodaRowId ?? nav.fodaRowIndex}${nav.fodaActionId === undefined ? '' : `:task:${nav.fodaActionId}`}`;
     case "objective": return `objective:${nav.objectiveId}:${nav.resultKeyId ?? nav.resultKeyIndex}:${nav.taskId ?? nav.taskIndex ?? "result"}`;
     case "compliance": return `compliance:${nav.activityId}:${nav.occurrenceDate}`;
     case "linked_commitment": return `commitment:${nav.commitmentId}`;

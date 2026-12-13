@@ -6,10 +6,23 @@ import { companies, accounts, accountRoles } from "../../drizzle/schema";
 import { and, eq, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { getRoleIdBySlug } from "../accountAuth";
+import type { TrpcContext } from "../_core/context";
 
-async function getManagerAccountForCompany(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, companyId: number) {
+async function getManagerAccountForCompany(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  companyId: number,
+  ctx: Pick<TrpcContext, "manager" | "user">
+) {
   const roleId = await getRoleIdBySlug(db, "company_manager");
   if (roleId == null) return null;
+  // A company can retain several manager assignments. Never compare or update
+  // the first one when the session identifies a different authenticated account.
+  const managerEmail = ctx.manager?.companyId === companyId
+    ? ctx.manager.managerEmail.trim().toLowerCase()
+    : null;
+  if (ctx.manager?.companyId === companyId && !managerEmail) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "No se pudo identificar tu cuenta de Gerencia. Inicia sesión nuevamente." });
+  }
   const row = await db
     .select({ account: accounts })
     .from(accountRoles)
@@ -18,10 +31,18 @@ async function getManagerAccountForCompany(db: NonNullable<Awaited<ReturnType<ty
       and(
         eq(accountRoles.roleId, roleId),
         eq(accountRoles.companyId, companyId),
-        eq(accountRoles.processId, 0)
+        eq(accountRoles.processId, 0),
+        eq(accountRoles.status, "active"),
+        eq(accounts.status, "active"),
+        managerEmail ? sql`LOWER(${accounts.email}) = ${managerEmail}` : undefined
       )
     )
-    .limit(1);
+    .limit(2);
+  // Administrators keep the existing single-manager operation, but an
+  // ambiguous company requires that manager's own authenticated session.
+  if (row.length > 1) {
+    throw new TRPCError({ code: "CONFLICT", message: "Hay varias cuentas de Gerencia activas. Actualiza el perfil desde la sesión de la cuenta correspondiente." });
+  }
   return row[0]?.account ?? null;
 }
 
@@ -143,7 +164,7 @@ export const managerAuthRouter = router({
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
-      const acc = await getManagerAccountForCompany(db, input.companyId);
+      const acc = await getManagerAccountForCompany(db, input.companyId, ctx);
       if (!acc) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Credenciales no encontradas" });
       }
@@ -169,7 +190,7 @@ export const managerAuthRouter = router({
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
-      const acc = await getManagerAccountForCompany(db, input.companyId);
+      const acc = await getManagerAccountForCompany(db, input.companyId, ctx);
       if (!acc?.passwordHash) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Credenciales no encontradas" });
       }

@@ -8,6 +8,7 @@ import { getConsolidatedScheduleActivities } from "../lib/consolidatedScheduleAc
 import { getAnnualScope, runInAnnualScope } from "../annual/runtime";
 import { getWorkspaceForScope, getProcessWorkspaceStatus, incorporateApprovedProcess, listWorkspaces } from "../annual/store";
 import { additionalActivitySnapshot } from "../annual/additionalActivities";
+import { exactOtgSnapshot, parseOtgMatrix } from "../annual/otgActivities";
 import {
   accounts,
   annualWorkspaces,
@@ -21,6 +22,7 @@ import {
   planningCycleSnapshots,
   planningCycles,
   processCharacterizations,
+  processFODA,
   processParticipants,
   processes,
 } from "../../drizzle/schema";
@@ -115,10 +117,15 @@ async function buildScopedCandidates(companyId: number, processId: number, sourc
   if (!processRows[0]) throw new Error("El proceso no corresponde a la empresa seleccionada");
 
   const candidates: CycleCandidate[] = [];
-  const [scheduleActivities, characterizations] = await Promise.all([
+  const [scheduleActivities, characterizations, fodaRecords] = await Promise.all([
     getConsolidatedScheduleActivities(processId),
     db.select().from(processCharacterizations).where(eq(processCharacterizations.processId, processId)).limit(1),
+    db.select().from(processFODA).where(eq(processFODA.processId, processId)).orderBy(desc(processFODA.updatedAt)).limit(1),
   ]);
+  const fodaRecord = fodaRecords[0];
+  // Validate real tasks even if an incomplete date prevented a schedule entry.
+  if (fodaRecord?.matrixData) parseOtgMatrix(fodaRecord.matrixData);
+  const sourceWorkspace = await getWorkspaceForScope(companyId, sourceYear);
 
   // La transición anual toma como referencia exacta las actividades del Cronograma Consolidado.
   // De este modo, una tarea que existe en el cronograma siempre requiere una decisión en Ciclos.
@@ -136,13 +143,16 @@ async function buildScopedCandidates(companyId: number, processId: number, sourc
     const annualSource = ["linked_commitment", "output_release"].includes(activity.type)
       ? await additionalActivitySnapshot(await getWorkspaceForScope(companyId, sourceYear), activity)
       : undefined;
+    const annualOtgSource = activity.navigation.destination === "foda"
+      ? exactOtgSnapshot(sourceWorkspace.id, fodaRecord, activity.navigation)
+      : undefined;
     candidates.push({
       itemType,
       sourceItemKey: `schedule:${activity.id}`,
       title: activity.action,
       description: `${activity.badge} · ${activity.element} · Fecha planificada: ${activity.dueDate.toLocaleDateString("es-EC")}`,
       completionPercent: clampPercent(activity.completionPercentage),
-      sourcePayloadJson: JSON.stringify({ source: "consolidated_schedule", activity, ...(annualSource && { annualSource }) }),
+      sourcePayloadJson: JSON.stringify({ source: "consolidated_schedule", activity, ...(annualSource && { annualSource }), ...(annualOtgSource && { annualOtgSource }) }),
     });
   }
 

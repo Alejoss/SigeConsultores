@@ -47,6 +47,8 @@ export interface ConsolidatedScheduleActivity {
         fodaRecordId: number;
         fodaRowId?: number | string;
         fodaRowIndex: number;
+        fodaActionId?: number | string;
+        fodaActionIndex?: number;
       }
     | {
         destination: "objective";
@@ -243,44 +245,95 @@ export async function getConsolidatedScheduleActivities(
       if (Array.isArray(matrixRows)) {
         for (let fodaRowIndex = 0; fodaRowIndex < matrixRows.length; fodaRowIndex++) {
           const row = matrixRows[fodaRowIndex];
+          if (!row || typeof row !== "object") continue;
           const action =
             row.accionATomar ||
             row.accionDeAprovechamiento ||
             row.description ||
             "";
-          if (!action || !row.fechaFinalPrevista) continue;
-          const dueDate = new Date(row.fechaFinalPrevista);
           const badge = getBadgeInfo("foda", row.foda || "FODA");
-          const completed =
-            row.objetivoLogrado === "SI" ||
-            row.mejoraImplementada === "SI" ||
-            row.implementacionCumplio === "SI"
-              ? "SI"
-              : "NO";
-          const contentId = createHash("sha256")
-            .update(
-              `${action}-${dueDate.toISOString()}-${row.elemento || row.name || ""}`
-            )
-            .digest("hex")
-            .substring(0, 12);
-          activities.push({
-            id: `foda-${contentId}`,
-            type: "foda",
-            element: row.elemento || row.name || "",
-            action,
-            dueDate,
-            completed,
-            completionField: "Implementación",
-            badge: badge.badge,
-            badgeColor: badge.color,
-            daysRemaining: calculateDaysRemaining(dueDate),
-            navigation: {
-              destination: "foda",
-              fodaRecordId: latestFoda.id,
-              fodaRowId: row.id,
-              fodaRowIndex,
-            },
-          });
+          // La actividad general conserva exactamente su identidad y estado legacy.
+          if (action && row.fechaFinalPrevista) {
+            const dueDate = new Date(row.fechaFinalPrevista);
+            const completed =
+              row.objetivoLogrado === "SI" ||
+              row.mejoraImplementada === "SI" ||
+              row.implementacionCumplio === "SI"
+                ? "SI"
+                : "NO";
+            const contentId = createHash("sha256")
+              .update(
+                `${action}-${dueDate.toISOString()}-${row.elemento || row.name || ""}`
+              )
+              .digest("hex")
+              .substring(0, 12);
+            activities.push({
+              id: `foda-${contentId}`,
+              type: "foda",
+              element: row.elemento || row.name || "",
+              action,
+              dueDate,
+              completed,
+              completionField: "Implementación",
+              badge: badge.badge,
+              badgeColor: badge.color,
+              daysRemaining: calculateDaysRemaining(dueDate),
+              navigation: {
+                destination: "foda",
+                fodaRecordId: latestFoda.id,
+                fodaRowId: row.id,
+                fodaRowIndex,
+              },
+            });
+          }
+
+          // Las tareas OTG no dependen del texto, fecha ni estado de la fila padre.
+          // No se reconstruyen identidades ausentes ni fechas de planes incompletos.
+          const hasRowId =
+            (typeof row.id === "string" && row.id.trim() !== "") ||
+            (typeof row.id === "number" && Number.isFinite(row.id));
+          if (!hasRowId || !Array.isArray(row.acciones)) continue;
+          for (let fodaActionIndex = 0; fodaActionIndex < row.acciones.length; fodaActionIndex++) {
+            const task = row.acciones[fodaActionIndex];
+            if (!task || typeof task !== "object") continue;
+            const hasTaskId =
+              (typeof task.id === "string" && task.id.trim() !== "") ||
+              (typeof task.id === "number" && Number.isFinite(task.id));
+            if (
+              !hasTaskId ||
+              typeof task.accion !== "string" ||
+              !task.accion.trim() ||
+              typeof task.fechaImplementacion !== "string" ||
+              !task.fechaImplementacion.trim()
+            ) continue;
+            const dueDate = new Date(task.fechaImplementacion);
+            if (Number.isNaN(dueDate.getTime())) continue;
+            const savedPercentage = Number(task.porcentajeCompletado ?? 0);
+            const completionPercentage = Number.isFinite(savedPercentage)
+              ? savedPercentage
+              : 0;
+            activities.push({
+              id: `foda-task:${latestFoda.id}:${row.id}:${task.id}`,
+              type: "foda",
+              element: row.elemento || row.name || "",
+              action: task.accion,
+              dueDate,
+              completed: completionPercentage >= 100 ? "SI" : "NO",
+              completionField: `${completionPercentage}%`,
+              badge: badge.badge,
+              badgeColor: badge.color,
+              daysRemaining: calculateDaysRemaining(dueDate),
+              completionPercentage,
+              navigation: {
+                destination: "foda",
+                fodaRecordId: latestFoda.id,
+                fodaRowId: row.id,
+                fodaRowIndex,
+                fodaActionId: task.id,
+                fodaActionIndex,
+              },
+            });
+          }
         }
       }
     } catch {

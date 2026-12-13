@@ -9,6 +9,7 @@ import { annualHash } from '../annual/migration';
 import { runInAnnualScope } from '../annual/runtime';
 import { getConsolidatedScheduleActivities } from '../lib/consolidatedScheduleActivities';
 import { assertAnnualIntegrationDatabase } from './helpers/annualTestSafety';
+import { exactOtgSnapshot } from '../annual/otgActivities';
 
 // Refuse BEFORE connecting. Never use review/source/production, even to discover data.
 assertAnnualIntegrationDatabase();
@@ -124,9 +125,14 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await seed('documents','INSERT INTO documents(id,processId,documentName,documentType,status,fileKey) VALUES(?,?,?,\'Varios\',\'Vigente\',?)',[ROW,P,'Mapa de Procesos - Imagen','uploads/annual-test/map.png']);
     const plan={resultKeys:[{id:'oo-a',description:'OO',tasks:[{id:'task-migrate',description:'Migrate this exact task',date:'2027-01-10',percentageCompleted:40},{id:'task-close',description:'Do not migrate task',date:'2027-01-11',percentageCompleted:100}]}]};
     await seed('processTacticalObjectives',"INSERT INTO processTacticalObjectives(id,processId,name,policyObjectiveId,strategicObjective,planningData,completed) VALUES(?,?,?,?,?,?,'SI')",[ROW,P,'OTE',ROW,'Exact OE',JSON.stringify(plan)]);
-    await seed('processFODA','INSERT INTO processFODA(id,processId,strengths,matrixData) VALUES(?,?,?,?)',[ROW,P,'[]',JSON.stringify([{id:'otg-migrate',elemento:'A',accionATomar:'Migrate exact OTG',fechaFinalPrevista:'2027-01-15',objetivoLogrado:'SI'},{id:'otg-close',elemento:'B',accionATomar:'Close OTG',fechaFinalPrevista:'2027-01-16',objetivoLogrado:'SI'}])]);
+    await seed('processFODA','INSERT INTO processFODA(id,processId,strengths,matrixData) VALUES(?,?,?,?)',[ROW,P,'[]',JSON.stringify([{id:'otg-migrate',elemento:'A',accionATomar:'Migrate exact OTG',fechaFinalPrevista:'2027-01-15',objetivoLogrado:'SI',situacionInicial:'Narrative 2026 preserved',resultadoEsperado:'Expected intact',indicador:'Measure intact',puntoPartida:10,puntoLlegada:100,alcanzado:90,porcentajeAlcanzadoOTG:90,porcentajeCumplimiento:90,observacion:'Old result',acciones:[{id:'otg-task-migrate',accion:'Migrate exact OTG task',fechaImplementacion:'2027-01-17',responsable:'Fixture responsible',ponderacion:60,tipoSeguimiento:'puntual',puntoLlegadaAccion:100,valorPuntual:90,porcentajeCompletado:90,monthlyValues:[90]},{id:'otg-task-close',accion:'Do not migrate OTG task',fechaImplementacion:'2027-01-18',ponderacion:20,porcentajeCompletado:100},{id:'otg-task-review',accion:'Review OTG task',fechaImplementacion:'2027-01-19',ponderacion:20,porcentajeCompletado:0}]},{id:'otg-close',elemento:'B',accionATomar:'Close OTG',fechaFinalPrevista:'2027-01-16',objetivoLogrado:'SI'}])]);
     await seed('stakeholders',"INSERT INTO stakeholders(id,processId,name,type,isInternal,orderIndex) VALUES(?,?,?,'cliente',0,0)",[ROW,P,'Stakeholder']);
     await seed('criticalityMatrix',"INSERT INTO criticalityMatrix(id,processId,stakeholderId,incidence,risk,criticality,actionToTake,endDate,implementationStatus,completionPercentage) VALUES(?,?,?,'1','A','Low',?,'2027-01-20',1,100)",[ROW,P,ROW,'Migrate exact GPI']);
+    // A selected child must not reschedule its unselected general action.
+    const [fodaFixture]=await q('SELECT matrixData FROM processFODA WHERE id=?',[ROW]);
+    const matrixFixture=JSON.parse(fodaFixture.matrixData);
+    matrixFixture[1].acciones=[{id:'otg-child-only',accion:'Migrate child of excluded OTG',fechaImplementacion:'2027-01-21',porcentajeCompletado:100}];
+    await q('UPDATE processFODA SET matrixData=? WHERE id=?',[JSON.stringify(matrixFixture),ROW]);
     base=await getWorkspaceForScope(C,2026);
     beforeHash=await sourceDigest();
   },60000);
@@ -186,11 +192,24 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/ready/);
     await seed('planningCycles',"INSERT INTO planningCycles(id,companyId,processId,cycleYear,status,managerApprovalStatus,managerReviewedAt) VALUES(?,?,?,2027,'ready','approved',CURRENT_TIMESTAMP)",[ROW,C,P],[ROW]);
     const activities=await runInAnnualScope(base,()=>getConsolidatedScheduleActivities(P));
+    const [sourceFoda]=await q('SELECT * FROM processFODA WHERE id=?',[ROW]);
     for (const [i,a] of activities.entries()) {
       if (!['objective','foda','stakeholder','compliance'].includes(a.type)) continue;
+      if (a.navigation.destination==='foda' && a.navigation.fodaActionId!==undefined) continue;
       const type={objective:'ote',foda:'otg',stakeholder:'stakeholder_action',compliance:'compliance'}[a.type as 'objective'];
       const migrate=!a.action.includes('Do not') && !a.action.includes('Close');
       await seed('planningCycleDecisions','INSERT INTO planningCycleDecisions(id,targetCycleId,itemType,sourceItemKey,title,sourcePayloadJson,decision) VALUES(?,?,?,?,?,?,?)',[ROW+i,ROW,type,`schedule:${a.id}`,a.action,JSON.stringify({source:'consolidated_schedule',activity:a}),migrate?'migrate':'close'],[ROW+i]);
+    }
+    // The legacy general approval never contained the nested tasks. Reject it
+    // with actionable instructions and leave BOTH workspaces untouched.
+    await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/Actualizar preparación/);
+    expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    expect(await sourceDigest()).toBe(beforeHash);
+    for (const [i,a] of activities.entries()) {
+      if (a.navigation.destination!=='foda' || a.navigation.fodaActionId===undefined) continue;
+      const decision=a.action.includes('Do not')?'close':a.action.includes('Review')?'review':'migrate';
+      const annualOtgSource=exactOtgSnapshot(base.id,sourceFoda,a.navigation);
+      await seed('planningCycleDecisions','INSERT INTO planningCycleDecisions(id,targetCycleId,itemType,sourceItemKey,title,sourcePayloadJson,decision) VALUES(?,?,?,?,?,?,?)',[ROW+i,ROW,'otg',`schedule:${a.id}`,a.action,JSON.stringify({source:'consolidated_schedule',activity:a,annualOtgSource}),decision],[ROW+i]);
     }
     // Occupied local ID from a destination edit must never be ignored or overwritten.
     const oteTable=quoteIdentifier(namespaceTable(target.id,'processTacticalObjectives'));
@@ -213,10 +232,31 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     } finally {
       await q('UPDATE processTacticalObjectives SET planningData=?,updatedAt=? WHERE id=?',[sourceBefore.planningData,sourceBefore.updatedAt,ROW]);
     }
+    // Task weights are not in the schedule activity. An exact task snapshot
+    // still detects that change even when the original timestamp is retained.
+    const changedOtg=JSON.parse(sourceFoda.matrixData);changedOtg[0].acciones[0].ponderacion=99;
+    await q('UPDATE processFODA SET matrixData=?,updatedAt=? WHERE id=?',[JSON.stringify(changedOtg),sourceFoda.updatedAt,ROW]);
+    try {
+      await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/preparación aprobada/);
+      expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    } finally {
+      await q('UPDATE processFODA SET matrixData=?,updatedAt=? WHERE id=?',[sourceFoda.matrixData,sourceFoda.updatedAt,ROW]);
+    }
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).toEqual({alreadyIncorporated:false});
     const [ote]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processTacticalObjectives'))}`);
     const plan=JSON.parse(ote.planningData);expect(plan.resultKeys).toHaveLength(1);expect(plan.resultKeys[0].tasks).toHaveLength(1);expect(plan.resultKeys[0].tasks[0]).toMatchObject({id:'task-migrate',percentageCompleted:0});
-    const [foda]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processFODA'))}`);expect(JSON.parse(foda.matrixData).map((r:any)=>r.id)).toEqual(['otg-migrate']);
+    const [foda]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processFODA'))}`);expect(JSON.parse(foda.matrixData).map((r:any)=>r.id)).toEqual(['otg-migrate','otg-close']);
+    const [otg,childOnlyOtg]=JSON.parse(foda.matrixData);
+    expect(otg).toMatchObject({situacionInicial:'Narrative 2026 preserved',resultadoEsperado:'Expected intact',indicador:'Measure intact',puntoPartida:10,puntoLlegada:100,alcanzado:null,porcentajeAlcanzadoOTG:0,porcentajeCumplimiento:0,observacion:''});
+    expect(otg.acciones).toHaveLength(1);
+    expect(otg.acciones[0]).toMatchObject({id:'otg-task-migrate',accion:'Migrate exact OTG task',fechaImplementacion:'2027-01-17',responsable:'Fixture responsible',ponderacion:60,puntoLlegadaAccion:100,valorPuntual:null,porcentajeCompletado:0,monthlyValues:[]});
+    expect(childOnlyOtg).toMatchObject({accionATomar:'Close OTG',fechaFinalPrevista:'',acciones:[{id:'otg-child-only',porcentajeCompletado:0}]});
+    const destinationSchedule=await runInAnnualScope(target,()=>getConsolidatedScheduleActivities(P));
+    expect(destinationSchedule.some(a=>a.action==='Close OTG')).toBe(false);
+    expect(destinationSchedule.some(a=>a.action==='Migrate child of excluded OTG')).toBe(true);
+    const [lineage]=await q("SELECT sourceDecisionIdsJson FROM annualEntityLineage WHERE workspaceId=? AND tableName='processFODA' AND entityId=?",[target.id,ROW]);
+    const migratedDecisions=await q("SELECT id FROM planningCycleDecisions WHERE targetCycleId=? AND itemType='otg' AND decision='migrate' ORDER BY id",[ROW]);
+    expect(JSON.parse(lineage.sourceDecisionIdsJson).sort()).toEqual(migratedDecisions.map((d:any)=>d.id).sort());
     const [gpi]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'criticalityMatrix'))}`);expect(gpi.implementationStatus).toBe(0);expect(gpi.completionPercentage).toBe(0);
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).toEqual({alreadyIncorporated:true});
     expect(await sourceDigest()).toBe(beforeHash);
