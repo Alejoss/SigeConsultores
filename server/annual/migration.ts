@@ -10,6 +10,7 @@ import type { AnnualWorkspaceRecord } from './store';
 import { runInAnnualScope } from './runtime';
 import { getConsolidatedScheduleActivities } from '../lib/consolidatedScheduleActivities';
 import { additionalActivitySnapshot, exactCommitmentReference, resetAdditionalCommitment, resetAdditionalPeriod } from './additionalActivities';
+import { exactOtgSnapshot, parseOtgMatrix, resetOtgExecution } from './otgActivities';
 
 export type AnnualRow = Record<string,any>;
 export type AnnualDataset = Map<string,AnnualRow[]>;
@@ -323,9 +324,14 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   canonicalizePolicyParents(normalized,source.companyId);
   const currentActivities=await runInAnnualScope(source,()=>getConsolidatedScheduleActivities(processId));
   const currentByKey=new Map(currentActivities.filter(a=>['stakeholder','foda','objective','compliance','linked_commitment','output_release'].includes(a.type)).map(a=>[`schedule:${a.id}`,a]));
+  const latestFoda=processRows(data,'processFODA',processId).sort((a,b)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime())[0];
+  if (latestFoda?.matrixData) parseOtgMatrix(latestFoda.matrixData);
   const approvedKeys=new Set(decisions.filter(d=>d.itemType!=='participant_kpi').map(d=>d.sourceItemKey));
   if (approvedKeys.size!==decisions.filter(d=>d.itemType!=='participant_kpi').length) fail('Identidades de actividad duplicadas en las decisiones aprobadas');
-  for (const key of Array.from(currentByKey.keys())) if (!approvedKeys.has(key)) fail(`Apareció actividad ${key} después de preparar/aprobar; debe revisar el ciclo`);
+  for (const key of Array.from(currentByKey.keys())) if (!approvedKeys.has(key)) {
+    if (key.startsWith('schedule:foda-task:')) fail('Hay tareas OTG que no estaban incluidas en la aprobación anterior. En Ver preparación, pulsa Actualizar preparación, decide las tareas nuevas, marca el proceso como listo y solicita nueva aprobación de Gerencia. Las decisiones anteriores y los datos de 2026 se conservan.');
+    fail(`Apareció actividad ${key} después de preparar/aprobar; debe revisar el ciclo`);
+  }
   // The published decision payload contains exact activity identity but not
   // every parent definition. Reject parent edits newer than preparation rather
   // than silently migrating changed definitions under an old approval.
@@ -348,6 +354,7 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   };
   const oteMap=new Map<number,AnnualRow>();
   const fodaMap=new Map<number,AnnualRow>();
+  const migratedOtgGeneralActions=new Set<string>();
   const gpiIds=new Set<number>();
   const complianceDecisions=new Map<number,Array<{decision:AnnualRow;navigation:any}>>();
   const preservedCommitments=new Set<number>();
@@ -368,6 +375,14 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
     const activity=payload.activity;
     const current=currentByKey.get(decision.sourceItemKey);
     if (payload.source!=='consolidated_schedule' || !activity?.navigation || !current || annualHash(comparableActivity(current))!==annualHash(comparableActivity(activity))) fail(`Fuente ${decision.sourceItemKey} difiere del snapshot aprobado; debe revisar, no se oculta el cambio`);
+    if (decision.itemType==='otg') {
+      const nav=activity.navigation;
+      if (nav.destination!=='foda') fail('Tipo OTG no coincide con navegación');
+      const row=rowById(data,'processFODA',nav.fodaRecordId);
+      if (Number(row.processId)!==processId) fail('FODA pertenece a otro proceso');
+      const snapshot=exactOtgSnapshot(source.id,row,nav);
+      if ((nav.fodaActionId!==undefined || payload.annualOtgSource) && (!payload.annualOtgSource || annualHash(snapshot)!==annualHash(payload.annualOtgSource))) fail('Una tarea o definición OTG cambió respecto a la preparación aprobada. Debe revisarse y aprobarse de nuevo; no se copia información distinta ni se modifica el año anterior.');
+    }
     if (['linked_commitment','output_release'].includes(decision.itemType)) {
       if (activity.type!==decision.itemType || activity.navigation.destination!==decision.itemType) fail('Tipo de decisión adicional no coincide con fuente/navegación exacta');
       const snapshot=await additionalActivitySnapshot(source,current!,c);
@@ -439,12 +454,16 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
       const matrix=parseAnnualJson(sourceFoda.matrixData,'FODA.matrixData');
       if (!Array.isArray(matrix)) fail('OTG sin matriz exacta');
       const matrixRow=requireExactIdentity(matrix,nav.fodaRowId,nav.fodaRowIndex,'fila OTG');
-      // Published schedule identifies the exact matrix row (its action). An
-      // embedded acciones list has no action identity in the old payload.
-      if (Array.isArray(matrixRow.acciones) && matrixRow.acciones.length) fail('OTG contiene acciones anidadas sin identidad aprobada exacta; revisar payload');
+      // General legacy decisions authorize the general action, not all tasks.
+      // Every real nested task now has its own decision and complete snapshot.
       let destination=fodaMap.get(sourceFoda.id);
       if (!destination) { destination={...copy(sourceFoda),matrixData:[]}; fodaMap.set(sourceFoda.id,destination); }
-      if (!destination.matrixData.some((r:any)=>String(r.id)===String(matrixRow.id))) destination.matrixData.push(resetApprovedExecution(matrixRow));
+      let selectedRow=destination.matrixData.find((r:any)=>String(r.id)===String(matrixRow.id));
+      if (!selectedRow) { selectedRow=resetOtgExecution(matrixRow); selectedRow.acciones=[]; destination.matrixData.push(selectedRow); }
+      if (nav.fodaActionId!==undefined) {
+        const task=requireExactIdentity(matrixRow.acciones||[],nav.fodaActionId,nav.fodaActionIndex,'tarea OTG');
+        if (!selectedRow.acciones.some((a:any)=>String(a.id)===String(task.id))) selectedRow.acciones.push(resetOtgExecution(task,true));
+      } else migratedOtgGeneralActions.add(`${sourceFoda.id}:${matrixRow.id}`);
       addDecision('processFODA',sourceFoda.id,decision.id);
     } else if (decision.itemType==='stakeholder_action') {
       if (nav.destination!=='stakeholder') fail('Tipo GPI no coincide con navegación');
@@ -471,6 +490,16 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   // actions. Each selected row references its exact same local UUID/SQL identity.
   for (const row of processRows(normalized,'processFODA',processId)) {
     const transformed=fodaMap.get(row.id)||{...copy(row),matrixData:[]};
+    const sourceMatrix=parseAnnualJson(row.matrixData,'FODA.matrixData')||[];
+    for (const selectedRow of transformed.matrixData) {
+      const original=requireExactIdentity(sourceMatrix,selectedRow.id,undefined,'fila OTG');
+      // Keep task order from the source, not approval order (which may differ).
+      const order=new Map((original.acciones||[]).map((a:any,i:number)=>[String(a.id),i]));
+      selectedRow.acciones.sort((a:any,b:any)=>Number(order.get(String(a.id)))-Number(order.get(String(b.id))));
+      // A task needs its OTG definition, but must not reschedule a general
+      // action marked close/review. Preserve the text; omit its planned date.
+      if (!migratedOtgGeneralActions.has(`${row.id}:${selectedRow.id}`)) selectedRow.fechaFinalPrevista='';
+    }
     selected.get('processFODA')!.push({...transformed,matrixData:JSON.stringify(transformed.matrixData)});
   }
   for (const [id,group] of Array.from(complianceDecisions)) {

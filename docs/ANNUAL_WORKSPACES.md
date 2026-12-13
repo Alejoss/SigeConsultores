@@ -14,6 +14,8 @@ En **Ciclos → Decisiones** se presentan las acciones de la fuente del Cronogra
 
 Una preparación previa puede actualizarse explícitamente. Al añadir elementos debe conservar las decisiones anteriores e invalidar la aprobación que no incluía los elementos nuevos. El proceso ya incorporado no se vuelve a preparar ni se sobrescribe.
 
+Las tareas internas de OTG se presentan individualmente, con el ID persistente de registro, fila y tarea. Migrar la acción general no autoriza todas las tareas: cada tarea conserva su propia decisión y un snapshot exacto de su definición. Las aprobaciones anteriores que no incluían tareas se completan mediante **Actualizar preparación**; se conservan las decisiones previas, se decide solo sobre las tareas añadidas y se solicita nueva aprobación gerencial. No se vuelve a cargar la información de 2026 ni se modifica el origen. Un borrador vacío no es una tarea; una tarea con texto necesita una fecha planificada válida. Solo las tareas con decisión **Migrar** pasan al destino, conservando textos, metas, responsables, ponderaciones, configuración y fecha planificada; las mediciones y evidencias de ejecución se reinician. Si solo se migra una tarea, su OTG se conserva como definición, pero la acción general no seleccionada no se agenda en el año nuevo.
+
 Los periodos de salida admitidos se incorporan con su configuración y ejecución pendiente, sin actor, fecha de liberación ni evidencia de ejecución anterior. Las fuentes históricas de compromisos se identifican por una referencia anual explícita; nunca se sincroniza un resultado nuevo sobre un padre de 2026. Los hechos corporativos que se conservaron expresamente no se reinician ni duplican por una decisión individual.
 
 ## Esquema y publicación

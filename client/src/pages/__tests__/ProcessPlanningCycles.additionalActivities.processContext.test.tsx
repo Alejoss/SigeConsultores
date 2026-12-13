@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProcessPlanningCycles from "../ProcessPlanningCycles";
 
 // Fixtures exclusively for this DOM suite. No router, database or execution writes.
-type ItemType = "linked_commitment" | "output_release";
+type ItemType = "linked_commitment" | "output_release" | "otg";
 type DecisionValue = "pending" | "migrate" | "close" | "review";
 type CycleStatus = "not_started" | "in_review" | "ready" | "active" | "closed" | "skipped";
 type FixtureCycle = {
@@ -177,6 +177,20 @@ afterEach(() => {
 });
 
 describe("Ciclos: compromisos vinculados y control y liberación de salidas", () => {
+  it("explica las decisiones independientes de OTG sin modificar la preparación al abrir", () => {
+    mocks.overview!.decisions[0].itemType = "otg";
+    const sourceBefore = JSON.stringify(mocks.overview);
+    render(<ProcessPlanningCycles />);
+    expect(screen.getByText("OTG y tareas: decisiones independientes")).toBeInTheDocument();
+    expect(screen.getByText(/Migrar la acción general no migra todas sus tareas/)).toBeInTheDocument();
+    expect(screen.getByText(/No necesitas volver a cargar la información de 2026/)).toBeInTheDocument();
+    expect(JSON.stringify(mocks.overview)).toBe(sourceBefore);
+    expectNoMutations();
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar preparación" }));
+    expect(mocks.prepare).toHaveBeenCalledWith({ companyId: 7, processId: 31, targetYear: 2027 });
+    expect(mocks.decision).not.toHaveBeenCalled();
+    expect(mocks.managerReview).not.toHaveBeenCalled();
+  });
   it("presenta ambas categorías antes de preparar y no prepara automáticamente", () => {
     mocks.overview!.cycle = null;
     mocks.overview!.decisions = [];

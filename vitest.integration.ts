@@ -3,6 +3,7 @@
  * Run with: pnpm test:integration
  */
 export const integrationTestFiles = [
+  "server/__tests__/managerProfile.integration.test.ts",
   "server/__tests__/fodaPolicyLinks.integration.test.ts",
   "server/__tests__/fodaExistingDataPreservation.integration.test.ts",
   "server/__tests__/consolidatedIndicators.test.ts",

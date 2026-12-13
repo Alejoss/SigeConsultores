@@ -277,6 +277,17 @@ export default function ProcessPlanningCycles() {
               <CardHeader>
                 <CardTitle>Decisiones de transición</CardTitle>
                 <CardDescription>{isActiveCycle ? `Las decisiones de ${targetYear - 1} se conservan como referencia de la transición, sin cerrar automáticamente el año anterior.` : "Elija el destino de cada elemento. La decisión se guarda de inmediato y puede cambiarse mientras el ciclo esté en revisión."}</CardDescription>
+                {decisions.some(decision => decision.itemType === "otg") && (
+                  <Alert className="mt-3 border-violet-200 bg-violet-50">
+                    <ShieldCheck className="h-4 w-4 text-violet-700" />
+                    <AlertTitle className="text-violet-900">OTG y tareas: decisiones independientes</AlertTitle>
+                    <AlertDescription className="text-violet-900">
+                      La acción general y cada tarea planificada del OTG aparecen por separado. Migrar la acción general no migra todas sus tareas.
+                      {" "}Si la preparación anterior no incluía las tareas, pulsa Actualizar preparación: se conservan las decisiones previas y solo se añaden las tareas faltantes para que elijas cuáles migrar.
+                      {" "}Después marca el proceso como listo y solicita nueva aprobación de Gerencia. No necesitas volver a cargar la información de {targetYear - 1}.
+                    </AlertDescription>
+                  </Alert>
+                )}
                 {["in_review", "ready"].includes(overview.cycle.status) && (
                   <div className="mt-2 flex flex-wrap items-center gap-3">
                     <Button variant="outline" size="sm" className="gap-2" disabled={prepareMutation.isPending} onClick={() => prepareMutation.mutate({ companyId, processId, targetYear })}>

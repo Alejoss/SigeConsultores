@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +16,7 @@ export default function ManagerEditProfile() {
   const [currentPassword, setCurrentPassword] = useState<string>("");
   const [newPassword, setNewPassword] = useState<string>("");
   const [confirmPassword, setConfirmPassword] = useState<string>("");
+  const passwordUpdateInFlight = useRef(false);
   const {
     isManagerLogin,
     managerCompanyId,
@@ -90,6 +91,7 @@ export default function ManagerEditProfile() {
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (updatePasswordMutation.isPending || passwordUpdateInFlight.current) return;
 
     if (!currentPassword || !newPassword || !confirmPassword) {
       toast.error("Por favor completa todos los campos");
@@ -116,11 +118,18 @@ export default function ManagerEditProfile() {
       return;
     }
 
-    await updatePasswordMutation.mutateAsync({
-      companyId: managerCompanyId,
-      currentPassword,
-      newPassword,
-    });
+    passwordUpdateInFlight.current = true;
+    try {
+      await updatePasswordMutation.mutateAsync({
+        companyId: managerCompanyId,
+        currentPassword,
+        newPassword,
+      });
+    } catch {
+      // onError presents the server message; keep the draft for correction.
+    } finally {
+      passwordUpdateInFlight.current = false;
+    }
   };
 
   if (authLoading) {
@@ -211,25 +220,33 @@ export default function ManagerEditProfile() {
           <CardContent>
             <form onSubmit={handleUpdatePassword} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor="manager-current-password" className="block text-sm font-medium text-gray-700 mb-2">
                   Contraseña Actual
                 </label>
                 <PasswordInput
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   placeholder="••••••••••••"
+                  id="manager-current-password"
+                  name="currentPassword"
+                  autoComplete="current-password"
+                  disabled={updatePasswordMutation.isPending}
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor="manager-new-password" className="block text-sm font-medium text-gray-700 mb-2">
                   Nueva Contraseña
                 </label>
                 <PasswordInput
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="••••••••••••"
+                  id="manager-new-password"
+                  name="newPassword"
+                  autoComplete="new-password"
+                  disabled={updatePasswordMutation.isPending}
                   required
                   minLength={12}
                 />
@@ -239,13 +256,17 @@ export default function ManagerEditProfile() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor="manager-confirm-password" className="block text-sm font-medium text-gray-700 mb-2">
                   Confirmar Nueva Contraseña
                 </label>
                 <PasswordInput
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="••••••••••••"
+                  id="manager-confirm-password"
+                  name="confirmPassword"
+                  autoComplete="new-password"
+                  disabled={updatePasswordMutation.isPending}
                   required
                   minLength={12}
                 />
