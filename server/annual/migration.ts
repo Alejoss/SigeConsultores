@@ -5,7 +5,7 @@ import {
   ANNUAL_TABLE_MANIFEST, BUSINESS_TABLE_NAMES, MANIFEST_BY_TABLE,
   commitmentSourceTables, commitmentParentId, namespaceTable, quoteIdentifier,
 } from './manifest';
-import { annualRows, retainFileOnConnection } from './store';
+ import { annualRows, retainFileOnConnection, workspaceOnConnection } from './store';
 import type { AnnualWorkspaceRecord } from './store';
 import { runInAnnualScope } from './runtime';
 import { getConsolidatedScheduleActivities } from '../lib/consolidatedScheduleActivities';
@@ -91,20 +91,72 @@ function rowById(data:AnnualDataset,table:string,id:any):AnnualRow {
   if (rows.length!==1) return fail(`Dependencia ${table}:${id} ausente o ambigua en el workspace`);
   return rows[0];
 }
-function knownJsonReferences(row:AnnualRow,table:string,data:AnnualDataset):void {
+const fodaColumns=['strengths','opportunities','weaknesses','threats','matrixData'];
+type FodaPolicyLink={key:string;objectiveId:number};
+/** Match the stored local identity AND every policy label, never labels alone. */
+function fodaPolicyLinks(row:AnnualRow):FodaPolicyLink[] {
+  const links:FodaPolicyLink[]=[];
+  for (const column of fodaColumns) {
+    if (column!=='matrixData' && typeof row[column]==='string' && !/^[\s]*[\[{]/.test(row[column])) continue;
+    const visit=(item:any)=> {
+      if (!item || typeof item!=='object') return;
+      if (item.policyObjectiveId!==undefined && item.policyObjectiveId!==null && item.policyObjectiveId!=='') {
+        const objectiveId=Number(item.policyObjectiveId);
+        if (!['number','string'].includes(typeof item.policyObjectiveId) || !Number.isSafeInteger(objectiveId) || objectiveId<=0) fail('El identificador del Objetivo de la Política en FODA no es válido');
+        const identity=item.fodaElementId ? {fodaElementId:item.fodaElementId} : item.id!=null ? {id:String(item.id)} : {statement:item.statement??null,subprocess:item.subprocess??null};
+        const key=annualHash({column,identity,objectiveId,policyObjective:item.policyObjective??'',objetivoPolitica:item.objetivoPolitica??'',policyObjectiveDescription:item.policyObjectiveDescription??'',selectedObjectiveContent:item.selectedObjectiveContent??''});
+        links.push({key,objectiveId});
+      }
+      for (const value of Object.values(item)) if (value && typeof value==='object') visit(value);
+    };
+    visit(parseAnnualJson(row[column],`processFODA.${column}`));
+  }
+  return links;
+}
+/** Candidates still require a global absence check on the source workspace. */
+export function historicalFodaPolicyCandidates(original:AnnualRow,destination:AnnualRow,source:AnnualDataset,target:AnnualDataset):FodaPolicyLink[] {
+  if (Number(original.id)!==Number(destination.id) || Number(original.processId)!==Number(destination.processId)) fail('FODA histórico no corresponde a la misma fila y proceso');
+  const previous=fodaPolicyLinks(original),current=fodaPolicyLinks(destination);
+  return current.filter(link=> {
+    const matches=(target.get('policyObjectives')||[]).filter(o=>Number(o.id)===link.objectiveId);
+    if (matches.length===1) return false;
+    if (matches.length>1) fail(`Objetivo de Política ${link.objectiveId} ambiguo en el año destino`);
+    if ((source.get('policyObjectives')||[]).some(o=>Number(o.id)===link.objectiveId)) fail(`El Objetivo de Política ${link.objectiveId} existe en el año origen, pero no está disponible en el destino. Debe revisarse la Política de ese año; no se reasigna ni se elimina el FODA.`);
+    if (previous.filter(old=>old.key===link.key).length!==1 || current.filter(now=>now.key===link.key).length!==1) fail(`Vínculo histórico de FODA a Objetivo de Política ${link.objectiveId} cambió o es ambiguo; no se admite una referencia nueva`);
+    return true;
+  });
+}
+async function validatedHistoricalFodaReferences(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord,data:AnnualDataset,destination:AnnualDataset,selected:AnnualRow[]):Promise<Map<number,Set<string>>> {
+  const result=new Map<number,Set<string>>(),sourceCache=new Map<number,AnnualDataset>([[source.id,data]]);
+  for (const row of destination.get('processFODA')||[]) {
+    if (fodaPolicyLinks(row).every(link=>(destination.get('policyObjectives')||[]).filter(o=>Number(o.id)===link.objectiveId).length===1)) continue;
+    let origin=source,original:AnnualRow;
+    if (selected.some(r=>Number(r.id)===Number(row.id))) original=rowById(data,'processFODA',row.id);
+    else {
+      const [lineage]=await annualRows(c,"SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName='processFODA' AND entityId=?",[target.id,row.id]);
+      if (!lineage || Number(lineage.sourceEntityId)!==Number(row.id) || lineage.reason!=='approved-process') fail(`FODA ${row.id} sin procedencia anual exacta`);
+      origin=await workspaceOnConnection(c,target.companyId,Number(lineage.sourceYear));
+      if (origin.id!==Number(lineage.sourceWorkspaceId) || origin.year>=target.year) fail('Procedencia histórica de FODA no coincide con el año origen');
+      if (!sourceCache.has(origin.id)) sourceCache.set(origin.id,await readCompanyDataset(c,origin));
+      original=rowById(sourceCache.get(origin.id)!,'processFODA',lineage.sourceEntityId);
+    }
+    const candidates=historicalFodaPolicyCandidates(original,row,sourceCache.get(origin.id)!,destination);
+    const absence=new Map<number,boolean>();
+    for (const link of candidates) {
+      if (!absence.has(link.objectiveId)) {
+        const existing=await annualRows(c,`SELECT id FROM ${physical(origin,'policyObjectives')} WHERE id=? FOR SHARE`,[link.objectiveId]);
+        absence.set(link.objectiveId,existing.length===0);
+      }
+      if (!absence.get(link.objectiveId)) fail(`Objetivo de Política ${link.objectiveId} existe fuera del alcance de esta empresa; no se admite como vínculo histórico`);
+    }
+    result.set(Number(row.id),new Set(candidates.map(link=>link.key)));
+  }
+  return result;
+}
+function knownJsonReferences(row:AnnualRow,table:string,data:AnnualDataset,historicalFoda:Map<number,Set<string>>):void {
   if (table==='processFODA') {
-    for (const column of ['strengths','opportunities','weaknesses','threats','matrixData']) {
-      if (column!=='matrixData' && typeof row[column]==='string' && !/^[\s]*[\[{]/.test(row[column])) continue;
-      const parsed = parseAnnualJson(row[column],`${table}.${column}`);
-      // Some legacy FODA definitions are plain text. Only explicitly structured
-      // fields can be admitted for new plan materialization.
-      if (parsed === null) continue;
-      const visit = (v:any) => {
-        if (!v || typeof v!=='object') return;
-        if (v.policyObjectiveId !== undefined && v.policyObjectiveId !== null && v.policyObjectiveId !== '') rowById(data,'policyObjectives',v.policyObjectiveId);
-        for (const value of Object.values(v)) if (typeof value==='object') visit(value);
-      };
-      visit(parsed);
+    for (const link of fodaPolicyLinks(row)) {
+      if (!historicalFoda.get(Number(row.id))?.has(link.key)) rowById(data,'policyObjectives',link.objectiveId);
     }
   }
   if (table==='stakeholderSurveys' && row.linkedActionIds) {
@@ -115,7 +167,7 @@ function knownJsonReferences(row:AnnualRow,table:string,data:AnnualDataset):void
 }
 /** All scalar parents must exist in the same dataset/workspace. Snapshot mode
  * keeps malformed legacy references verbatim; annual new plans never guess. */
-export function validateAnnualDependencies(data:AnnualDataset,historicalReferences:Map<number,any>=new Map()):void {
+export function validateAnnualDependencies(data:AnnualDataset,historicalReferences:Map<number,any>=new Map(),historicalFoda:Map<number,Set<string>>=new Map()):void {
   for (const [table,rows] of Array.from(data)) {
     const spec = MANIFEST_BY_TABLE.get(table)!;
     for (const row of rows) {
@@ -161,7 +213,7 @@ export function validateAnnualDependencies(data:AnnualDataset,historicalReferenc
         const parents=rows.filter(p=>p.chartId===row.chartId && p.nodeId===row.parentNodeId);
         if (parents.length!==1) fail(`Padre de organigrama ambiguo ${row.id}`);
       }
-      if (table==='processFODA' || table==='stakeholderSurveys') knownJsonReferences(row,table,data);
+      if (table==='processFODA' || table==='stakeholderSurveys') knownJsonReferences(row,table,data,historicalFoda);
     }
   }
 }
@@ -330,12 +382,16 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   if (approvedKeys.size!==decisions.filter(d=>d.itemType!=='participant_kpi').length) fail('Identidades de actividad duplicadas en las decisiones aprobadas');
   for (const key of Array.from(currentByKey.keys())) if (!approvedKeys.has(key)) {
     if (key.startsWith('schedule:foda-task:')) fail('Hay tareas OTG que no estaban incluidas en la aprobación anterior. En Ver preparación, pulsa Actualizar preparación, decide las tareas nuevas, marca el proceso como listo y solicita nueva aprobación de Gerencia. Las decisiones anteriores y los datos de 2026 se conservan.');
-    fail(`Apareció actividad ${key} después de preparar/aprobar; debe revisar el ciclo`);
+    const activity=currentByKey.get(key)!;
+    fail(`La actividad «${activity.action}» no está incluida en la preparación aprobada. En Ver preparación, pulsa Actualizar preparación, decide las actividades nuevas, marca el proceso como listo y solicita nueva aprobación de Gerencia. Las decisiones vigentes y los datos de 2026 se conservan.`);
   }
   // The published decision payload contains exact activity identity but not
   // every parent definition. Reject parent edits newer than preparation rather
   // than silently migrating changed definitions under an old approval.
-  const preparedAt=decisions.length ? Math.min(...decisions.map(d=>new Date(d.createdAt).getTime())) : new Date(cycle.preparedAt || cycle.managerReviewedAt).getTime();
+  // markReady explicitly reconfirms the updated preparation. Old decision IDs
+  // are retained by refresh; their creation date is not the new approval epoch.
+  const preparedAt=cycle.preparedAt ? new Date(cycle.preparedAt).getTime() : decisions.length ? Math.min(...decisions.map(d=>new Date(d.createdAt).getTime())) : new Date(cycle.managerReviewedAt).getTime();
+  if (!Number.isFinite(preparedAt) || preparedAt>new Date(cycle.managerReviewedAt).getTime()) fail('La fecha de preparación no corresponde a la aprobación de Gerencia; debe marcar listo y aprobar de nuevo');
   for (const table of ['processCharacterizations','subprocessMaps','processResources','procedures','processFODA','processTacticalObjectives','criticalityMatrix','participantWorkerKpis','processOutputReleaseControls']) {
     for (const row of processRows(data,table,processId)) {
       if (row.updatedAt && new Date(row.updatedAt).getTime()>preparedAt) fail(`Fuente ${table}:${row.id} cambió desde preparación/aprobación; debe revisar el snapshot`);
@@ -540,7 +596,8 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   destination.set('documents',[...(destination.get('documents')||[]),...selected.get('documents')!]);
   const historicalReferences=new Map<number,any>();
   for (const row of destination.get('linkedCommitments')||[]) if (row.sourceWorkspaceId!=null) historicalReferences.set(Number(row.id),await exactCommitmentReference(c,target,row));
-  validateAnnualDependencies(destination,historicalReferences);
+  const historicalFoda=await validatedHistoricalFodaReferences(c,source,target,data,destination,selected.get('processFODA')||[]);
+  validateAnnualDependencies(destination,historicalReferences,historicalFoda);
   // Only exact preserved destination rows are changed, inside the incorporation
   // transaction. Source evidence/keys stay retained and referenced in lineage.
   for (const id of Array.from(resetPreservedCommitments)) {
