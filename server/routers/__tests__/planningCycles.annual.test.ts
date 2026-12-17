@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getTableName } from 'drizzle-orm';
+import { MySqlDialect } from 'drizzle-orm/mysql-core';
 
 vi.mock('../../annual/requestScope', () => ({ runInAnnualRequestScope: vi.fn(async (_options, op) => op()) }));
 vi.mock('../../_core/companyPermissions', () => ({
@@ -10,8 +11,11 @@ vi.mock('../../_core/companyPermissions', () => ({
 vi.mock('../../db', () => ({ getDb: vi.fn(), getBaseDb: vi.fn() }));
 vi.mock('../../annual/store', () => ({ getWorkspaceForScope: vi.fn(), getProcessWorkspaceStatus: vi.fn(), incorporateApprovedProcess: vi.fn(), listWorkspaces: vi.fn() }));
 vi.mock('../../lib/consolidatedScheduleActivities', () => ({ getConsolidatedScheduleActivities: vi.fn(async () => []) }));
+vi.mock('../../annual/additionalActivities', () => ({ additionalActivitySnapshot: vi.fn() }));
 import { getDb, getBaseDb } from '../../db';
 import { getWorkspaceForScope, getProcessWorkspaceStatus, incorporateApprovedProcess, listWorkspaces } from '../../annual/store';
+import { additionalActivitySnapshot } from '../../annual/additionalActivities';
+import { exactOtgSnapshot } from '../../annual/otgActivities';
 import { planningCyclesRouter } from '../planningCycles';
 import { getConsolidatedScheduleActivities } from '../../lib/consolidatedScheduleActivities';
 const ctx = { req: { headers: {} }, res: {}, user: { id: 7, role: 'admin' }, manager: null, processLeader: null } as any;
@@ -28,10 +32,42 @@ function fakeDb(rows: any[][]) {
   const db: any = {
     select: vi.fn(() => { const q = chain(() => pending.shift() || []); q.from = vi.fn(() => q); return q; }),
     insert: vi.fn((table) => ({ values: vi.fn((data) => { writes.push({ type: 'insert', table: getTableName(table), data }); return chain(); }) })),
-    update: vi.fn((table) => ({ set: vi.fn((data) => { writes.push({ type: 'update', table: getTableName(table), data }); return chain(); }) })),
+    update: vi.fn((table) => ({ set: vi.fn((data) => {
+      const write: any = { type: 'update', table: getTableName(table), data };
+      writes.push(write);
+      const q = chain();
+      q.where = vi.fn((predicate) => { write.predicate = predicate; return q; });
+      return q;
+    }) })),
   };
   db.transaction = vi.fn(async (operation) => operation(db));
   return { db, writes };
+}
+const preparedCycle = { id: 11, sourceCycleId: 10, status: 'ready', managerApprovalStatus: 'approved' };
+function scheduleActivity(overrides: any = {}) {
+  return {
+    id: 'objective-task-a', type: 'objective', action: 'Task A', element: 'Objective', badge: 'OTE',
+    dueDate: new Date('2026-07-20T00:00:00.000Z'), completionPercentage: 25, daysRemaining: 3,
+    navigation: { destination: 'objective', objectiveId: 31, taskId: 'task-a' }, ...overrides,
+  } as any;
+}
+function priorDecision(activity: any, overrides: any = {}) {
+  return {
+    id: 9, targetCycleId: 11, sourceCycleId: 10, itemType: 'ote', sourceItemKey: `schedule:${activity.id}`,
+    title: activity.action,
+    description: `${activity.badge} · ${activity.element} · Fecha planificada: ${activity.dueDate.toLocaleDateString('es-EC')}`,
+    completionPercent: '25.00', sourcePayloadJson: JSON.stringify({ source: 'consolidated_schedule', activity }),
+    decision: 'migrate', decisionNote: 'Keep this choice', decidedByAccountId: 7,
+    decidedAt: new Date('2026-11-01T00:00:00.000Z'), ...overrides,
+  };
+}
+function mockRefresh(activities: any[], prior: any[]) {
+  const result = fakeDb([[preparedCycle], [preparedCycle], prior]);
+  const { db: scoped } = fakeDb([[{ id: 3, companyId: 1 }], [], []]);
+  vi.mocked(getBaseDb).mockResolvedValue(result.db);
+  vi.mocked(getDb).mockResolvedValue(scoped);
+  vi.mocked(getConsolidatedScheduleActivities).mockResolvedValue(activities);
+  return result;
 }
 beforeEach(() => {
   vi.clearAllMocks();
@@ -65,24 +101,159 @@ describe('planningCycles annual safety', () => {
     expect(result).toMatchObject({ created: true, itemCount: 0 });
     expect(scoped.select).toHaveBeenCalledTimes(3);
   });
-  it('adds exact nested OTG tasks without rewriting old choices or inheriting approval', async () => {
+  it('preserves an identical exact OTG general payload and choice while adding nested tasks', async () => {
+    const row = { id: 12, accionATomar: 'General action', fechaFinalPrevista: '2026-07-20', acciones: [
+      { id: 'task-a', accion: 'Task A', fechaImplementacion: '2026-07-21' },
+    ] };
+    const record = { id: 31, processId: 3, matrixData: JSON.stringify([row]) };
+    const parent = scheduleActivity({ id: 'foda-parent', type: 'foda', action: 'General action', badge: 'OTG',
+      navigation: { destination: 'foda', fodaRecordId: 31, fodaRowId: 12, fodaRowIndex: 0 } });
+    const payload = JSON.stringify({ source: 'consolidated_schedule', activity: parent,
+      annualOtgSource: exactOtgSnapshot(1, record, parent.navigation) });
+    const prior = priorDecision(parent, { itemType: 'otg', sourcePayloadJson: payload });
+    const before = structuredClone(prior);
+    const { db, writes } = fakeDb([[preparedCycle], [preparedCycle], [prior]]);
+    const { db: scoped } = fakeDb([[{ id: 3, companyId: 1 }], [], [record]]);
+    vi.mocked(getBaseDb).mockResolvedValue(db); vi.mocked(getDb).mockResolvedValue(scoped);
+    vi.mocked(getConsolidatedScheduleActivities).mockResolvedValue([parent, { ...parent,
+      id: 'foda-task:31:12:task-a', action: 'Task A', dueDate: new Date('2026-07-21'),
+      navigation: { ...parent.navigation, fodaActionId: 'task-a', fodaActionIndex: 0 },
+    }]);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .toMatchObject({ itemCount: 1, addedCount: 1, updatedCount: 0 });
+    expect(writes.map(w => [w.type, w.table])).toEqual([['update', 'planningCycles'], ['insert', 'planningCycleDecisions']]);
+    expect(writes[1].data[0]).toMatchObject({ sourceItemKey: 'schedule:foda-task:31:12:task-a', decision: 'pending' });
+    expect(prior).toEqual(before);
+  });
+  it('preserves identical objective snapshots and choices when only activity.daysRemaining changes', async () => {
+    const activity = scheduleActivity();
+    const prior = priorDecision(activity);
+    const before = structuredClone(prior);
+    const { db, writes } = mockRefresh([{ ...activity, daysRemaining: -10 }], [prior]);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .toMatchObject({ created: false, itemCount: 0, addedCount: 0, updatedCount: 0 });
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
+    expect(prior).toEqual(before);
+    expect(JSON.parse(prior.sourcePayloadJson).activity.daysRemaining).toBe(3);
+  });
+  it('adds a new objective with full identity without changing another choice', async () => {
+    const activity = scheduleActivity();
+    const prior = priorDecision(activity, { decision: 'close' });
+    const before = structuredClone(prior);
+    const added = scheduleActivity({ id: 'objective-task-b', action: 'Task B', navigation: {
+      destination: 'objective', objectiveId: 31, taskId: 'task-b', resultKeyId: 'result-a', taskIndex: 1,
+    } });
+    const { writes } = mockRefresh([activity, added], [prior]);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .toMatchObject({ itemCount: 1, addedCount: 1, updatedCount: 0 });
+    expect(writes.map(w => [w.type, w.table])).toEqual([['update', 'planningCycles'], ['insert', 'planningCycleDecisions']]);
+    expect(writes[1].data).toHaveLength(1);
+    expect(writes[1].data[0]).toMatchObject({ sourceItemKey: 'schedule:objective-task-b', decision: 'pending' });
+    expect(JSON.parse(writes[1].data[0].sourcePayloadJson).activity.navigation).toEqual(added.navigation);
+    expect(prior).toEqual(before);
+  });
+  it.each([
+    ['type', { type: 'compliance', badge: 'Compliance', navigation: { destination: 'compliance', activityId: 31 } }, 'compliance'],
+    ['planned date', { dueDate: new Date('2026-08-01T00:00:00.000Z') }, 'ote'],
+    ['action description', { action: 'Changed task' }, 'ote'],
+    ['element description', { element: 'Changed objective' }, 'ote'],
+    ['completion', { completionPercentage: 75 }, 'ote'],
+    ['other exact activity data', { opaqueDefinition: { weights: [1, 2], notes: 'changed' } }, 'ote'],
+  ])('refreshes a changed %s in place and resets only that decision', async (_label, overrides, itemType) => {
+    const original = scheduleActivity();
+    const changed = { ...original, ...overrides };
+    const untouched = scheduleActivity({ id: 'objective-task-b', action: 'Task B' });
+    const prior = priorDecision(original);
+    const other = priorDecision(untouched, { id: 10, decision: 'review' });
+    const otherBefore = structuredClone(other);
+    const { db, writes } = mockRefresh([changed, untouched], [prior, other]);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .toMatchObject({ itemCount: 1, addedCount: 0, updatedCount: 1 });
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(writes.map(w => [w.type, w.table])).toEqual([['update', 'planningCycles'], ['update', 'planningCycleDecisions']]);
+    expect(writes[0].data).toEqual({ status: 'in_review', managerApprovalStatus: 'pending',
+      managerReviewedByAccountId: null, managerReviewedAt: null, managerReviewNote: null });
+    expect(writes[1].data).toMatchObject({ itemType, title: changed.action, decision: 'pending',
+      decisionNote: null, decidedByAccountId: null, decidedAt: null });
+    expect(writes[1].data).not.toHaveProperty('id');
+    expect(writes[1].data).not.toHaveProperty('sourceItemKey');
+    expect(writes[1].data).not.toHaveProperty('sourceCycleId');
+    expect(new MySqlDialect().sqlToQuery(writes[1].predicate).params).toEqual([prior.id, preparedCycle.id]);
+    expect(JSON.parse(writes[1].data.sourcePayloadJson).activity).toEqual(JSON.parse(JSON.stringify(changed)));
+    expect(other).toEqual(otherBefore);
+  });
+  it('refreshes exact additional output-release data even when the schedule activity is unchanged', async () => {
+    const activity = scheduleActivity({ id: 'output-period:31:41', type: 'output_release', badge: 'Output',
+      navigation: { destination: 'output_release', controlId: 31, periodId: 41 } });
+    const oldSnapshot = { workspaceId: 1, year: 2026, control: { id: 31, specification: 'Old' },
+      period: { id: 41, controlId: 31, scheduledDate: '2026-07-20' }, evidence: [] };
+    const newSnapshot = { ...oldSnapshot, control: { id: 31, specification: 'Changed' } };
+    vi.mocked(additionalActivitySnapshot).mockResolvedValue(newSnapshot);
+    const prior = priorDecision(activity, { itemType: 'output_release', sourcePayloadJson:
+      JSON.stringify({ source: 'consolidated_schedule', activity, annualSource: oldSnapshot }) });
+    const { writes } = mockRefresh([activity], [prior]);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .toMatchObject({ itemCount: 1, addedCount: 0, updatedCount: 1 });
+    expect(writes[1].data.decision).toBe('pending');
+    expect(JSON.parse(writes[1].data.sourcePayloadJson).annualSource).toEqual(newSnapshot);
+  });
+  it.each(['candidates', 'prior decisions', 'cross-type candidates', 'cross-type prior decisions'])
+    ('rejects duplicate %s before changing snapshots or approval', async (kind) => {
+      const activity = scheduleActivity();
+      const prior = priorDecision(activity);
+      const isCandidate = kind.includes('candidates');
+      const crossType = kind.startsWith('cross-type');
+      const activities = isCandidate ? [activity, { ...activity, ...(crossType ? { type: 'compliance' } : {}) }] : [activity];
+      const decisions = isCandidate ? [prior] : [prior, { ...prior, id: 10, ...(crossType ? { itemType: 'compliance' } : {}) }];
+      const { writes } = mockRefresh(activities, decisions);
+      await expect(planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+        .rejects.toThrow(/Identidad duplicada.*revisión/);
+      expect(writes).toEqual([]);
+    });
+  it('rejects duplicate candidates before creating a new cycle or activation', async () => {
+    const activity = scheduleActivity();
+    const { db, writes } = fakeDb([[]]);
+    const { db: scoped } = fakeDb([[{ id: 3, companyId: 1 }], [], []]);
+    vi.mocked(getBaseDb).mockResolvedValue(db); vi.mocked(getDb).mockResolvedValue(scoped);
+    vi.mocked(getConsolidatedScheduleActivities).mockResolvedValue([activity, activity]);
+    await expect(planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .rejects.toThrow(/Identidad duplicada/);
+    expect(writes).toEqual([]);
+  });
+  it('blocks disappeared activities explicitly without deleting or inventing decisions', async () => {
+    const prior = priorDecision(scheduleActivity());
+    const before = structuredClone(prior);
+    const { writes } = mockRefresh([scheduleActivity({ id: 'new-task' })], [prior]);
+    await expect(planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .rejects.toThrow(/ya no existen.*schedule:objective-task-a.*revisión.*No se borraron ni inventaron/);
+    expect(writes).toEqual([]);
+    expect(prior).toEqual(before);
+  });
+  it('adds exact nested OTG tasks and refreshes a changed legacy general snapshot without inheriting approval', async () => {
     const cycle={id:11,sourceCycleId:10,status:'ready',managerApprovalStatus:'approved'};
-    const prior={id:9,targetCycleId:11,itemType:'otg',sourceItemKey:'schedule:foda-parent',decision:'migrate',sourcePayloadJson:'old immutable payload'};
+    const prior={id:9,targetCycleId:11,itemType:'otg',sourceItemKey:'schedule:foda-parent',decision:'migrate',decisionNote:'Stale choice',decidedByAccountId:7,decidedAt:new Date('2026-11-01'),sourcePayloadJson:JSON.stringify({source:'consolidated_schedule',activity:{id:'foda-parent',action:'Old general action'}})};
     const { db,writes }=fakeDb([[cycle],[cycle],[prior]]);
     const row={id:12,accionATomar:'General action',fechaFinalPrevista:'2027-01-20',acciones:[{id:'task-a',accion:'Task A',fechaImplementacion:'2027-01-21'},{id:'task-b',accion:'Task B',fechaImplementacion:'2027-01-22'}]};
     const { db:scoped }=fakeDb([[{id:3,companyId:1}],[],[{id:31,processId:3,matrixData:JSON.stringify([row])}]]);
     vi.mocked(getBaseDb).mockResolvedValue(db);vi.mocked(getDb).mockResolvedValue(scoped);
     const parent:any={id:'foda-parent',type:'foda',action:'General action',element:'Element',badge:'OTG',dueDate:new Date('2027-01-20'),navigation:{destination:'foda',fodaRecordId:31,fodaRowId:12,fodaRowIndex:0}};
     vi.mocked(getConsolidatedScheduleActivities).mockResolvedValue([parent,...row.acciones.map((a,i)=>({...parent,id:`foda-task:31:12:${a.id}`,action:a.accion,dueDate:new Date(a.fechaImplementacion),navigation:{...parent.navigation,fodaActionId:a.id,fodaActionIndex:i}}))]);
-    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({companyId:1,processId:3,targetYear:2027})).toMatchObject({created:false,itemCount:2});
-    expect(writes.map(w=>w.table)).toEqual(['planningCycles','planningCycleDecisions']);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({companyId:1,processId:3,targetYear:2027})).toMatchObject({created:false,itemCount:3,addedCount:2,updatedCount:1});
+    expect(writes.map(w=>[w.type,w.table])).toEqual([['update','planningCycles'],['update','planningCycleDecisions'],['insert','planningCycleDecisions']]);
     expect(writes[0].data).toMatchObject({status:'in_review',managerApprovalStatus:'pending',managerReviewedAt:null});
-    expect(writes[1].data).toHaveLength(2);
-    expect(writes[1].data.every((d:any)=>d.decision==='pending')).toBe(true);
-    const snapshot=JSON.parse(writes[1].data[0].sourcePayloadJson).annualOtgSource;
-    expect(snapshot).toMatchObject({sourceWorkspaceId:1,recordId:31,row:{id:12,acciones:[{id:'task-a'}]}});
+    expect(writes[0].data).not.toHaveProperty('preparedAt');
+    expect(writes[1].data).toMatchObject({decision:'pending',decisionNote:null,decidedByAccountId:null,decidedAt:null});
+    expect(writes[1].data).not.toHaveProperty('id');
+    const general=JSON.parse(writes[1].data.sourcePayloadJson);
+    expect(general.activity).toMatchObject({id:'foda-parent',action:'General action'});
+    expect(general.annualOtgSource).toMatchObject({version:1,sourceWorkspaceId:1,table:'processFODA',recordId:31,rowIndex:0,row:{id:12,acciones:[]}});
+    expect(writes[2].data).toHaveLength(2);
+    expect(writes[2].data.every((d:any)=>d.decision==='pending')).toBe(true);
+    const snapshot=JSON.parse(writes[2].data[0].sourcePayloadJson).annualOtgSource;
+    expect(snapshot).toMatchObject({version:1,sourceWorkspaceId:1,table:'processFODA',recordId:31,rowIndex:0,row:{id:12,acciones:[{id:'task-a'}]}});
     expect(snapshot.row.acciones).toHaveLength(1);
-    expect(prior).toEqual({id:9,targetCycleId:11,itemType:'otg',sourceItemKey:'schedule:foda-parent',decision:'migrate',sourcePayloadJson:'old immutable payload'});
+    expect(prior.decision).toBe('migrate'); // The fixture is not mutated; SQL updates the same persisted decision.
   });
   it('rejects an undated real OTG task before inserting candidates or invalidating approval', async () => {
     const cycle={id:11,sourceCycleId:10,status:'ready',managerApprovalStatus:'approved'};
@@ -98,6 +269,19 @@ describe('planningCycles annual safety', () => {
     vi.mocked(listWorkspaces).mockResolvedValue([{...source,id:2,year:2027,storage:'namespace'}]);
     expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({companyId:1,processId:3,targetYear:2027})).toMatchObject({created:false,itemCount:0});
     expect(getDb).not.toHaveBeenCalled();expect(writes).toEqual([]);
+  });
+  it('does not modify a process incorporated after the preliminary check and before the transaction lock', async () => {
+    const destination = { ...source, id: 2, year: 2027, storage: 'namespace' };
+    const { db, writes } = fakeDb([[preparedCycle], [destination], [{ status: 'incorporated' }]]);
+    const { db: scoped } = fakeDb([[{ id: 3, companyId: 1 }], [], []]);
+    vi.mocked(getBaseDb).mockResolvedValue(db); vi.mocked(getDb).mockResolvedValue(scoped);
+    vi.mocked(listWorkspaces).mockResolvedValue([destination]);
+    vi.mocked(getProcessWorkspaceStatus).mockImplementation(async (workspaceId) => workspaceId === 2 ? 'pending' : 'incorporated');
+    vi.mocked(getConsolidatedScheduleActivities).mockResolvedValue([scheduleActivity()]);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .toMatchObject({ created: false, itemCount: 0 });
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
   });
   it('invalidates the reviewed approval before changing a decision in one transaction', async () => {
     const { db, writes } = fakeDb([[{ id: 9, targetCycleId: 11 }], [{ id: 11, processId: 3, companyId: 1, status: 'ready', managerApprovalStatus: 'approved' }]]);

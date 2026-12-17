@@ -214,7 +214,7 @@ describe("Ciclos: compromisos vinculados y control y liberación de salidas", ()
     mocks.overview!.decisions[1].decision = "review";
     const sourceBefore = JSON.stringify(mocks.overview);
     render(<ProcessPlanningCycles />);
-    expect(screen.getByText(/sin reemplazar decisiones previas/)).toBeInTheDocument();
+    expect(screen.getByText(/Conserva las decisiones vigentes y deja pendientes solo los elementos nuevos o modificados/)).toBeInTheDocument();
     expectNoMutations();
     const button = screen.getByRole("button", { name: "Actualizar preparación" });
     expect(button).toBeEnabled();
@@ -252,14 +252,25 @@ describe("Ciclos: compromisos vinculados y control y liberación de salidas", ()
     const sourceBefore = JSON.stringify(mocks.overview);
     fireEvent.click(screen.getByRole("button", { name: "Actualizar preparación" }));
     expect(mocks.prepareOnSuccess).not.toBeNull();
-    await mocks.prepareOnSuccess!({ created: false });
-    expect(mocks.successToast).toHaveBeenCalledWith("Preparación revisada. Consulte los elementos pendientes del proceso.");
+    await mocks.prepareOnSuccess!({ created: false, itemCount: 0 });
+    expect(mocks.successToast).toHaveBeenCalledWith("La preparación no tiene actividades nuevas ni modificadas. Las decisiones vigentes se conservan.");
     expect(mocks.invalidateOverview).toHaveBeenCalledWith({ companyId: 7, processId: 31, targetYear: 2027 });
     expect(mocks.invalidateManager).toHaveBeenCalledWith({ companyId: 7, targetYear: 2027 });
     expect(JSON.stringify(mocks.overview)).toBe(sourceBefore);
     expect(mocks.decision).not.toHaveBeenCalled();
     expect(mocks.managerReview).not.toHaveBeenCalled();
     expect(mocks.activate).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 3])("informa %s elementos nuevos o modificados que requieren decisión y nueva aprobación", async itemCount => {
+    render(<ProcessPlanningCycles />);
+    const before = JSON.stringify(mocks.overview);
+    await mocks.prepareOnSuccess!({ created: false, itemCount });
+    expect(mocks.successToast).toHaveBeenCalledWith(`Preparación actualizada: ${itemCount} elementos nuevos o modificados requieren decisión. Después, marca listo y solicita nueva aprobación de Gerencia.`);
+    expect(mocks.invalidateOverview).toHaveBeenCalledWith({ companyId: 7, processId: 31, targetYear: 2027 });
+    expect(mocks.invalidateManager).toHaveBeenCalledWith({ companyId: 7, targetYear: 2027 });
+    expect(JSON.stringify(mocks.overview)).toBe(before);
+    expectNoMutations();
   });
 
   it.each(activities)("muestra título, cumplimiento de referencia y color para $itemType", activity => {

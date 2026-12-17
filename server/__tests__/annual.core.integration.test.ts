@@ -20,6 +20,9 @@ const C=998710001, OTHER=998710002, P=998710011, P2=998710012, EMPTY=998710013, 
 const actor={role:'admin',accountId:998710021};
 const sourceTables=['companyInfo','policies','policyObjectives','strategicObjectives','strategicObjectiveMeasurementConfigs','strategicObjectiveMeasurements','processCharacterizations','processParticipants','participantWorkerAssignments','payrollEmployees','audits','operationalFindings','operationalFindingTasks','linkedCommitments','linkedCommitmentEvidence','companyCompliances','companyTrainings','trainingBackups','managementPrograms','programActions','programActionBaselines','inspections','processTacticalObjectives','processFODA','stakeholders','criticalityMatrix','documents'];
 const fixtureIds:Record<string,number[]>={accounts:[actor.accountId],companies:[C,OTHER],processes:[P,P2,EMPTY],...Object.fromEntries(sourceTables.map(t=>[t,[ROW]])),linkedCommitments:[ROW,ROW+1],linkedCommitmentEvidence:[ROW,ROW+1]};
+fixtureIds.policies=[ROW,ROW+602];
+fixtureIds.policyObjectives=[ROW,ROW+600,ROW+601]; // +600 deliberately does not exist.
+const historicalStrength={id:'strength-old',fodaElementId:'historical-stable',statement:'Institutional knowledge retained',subprocess:'Accounting',policyObjectiveId:ROW+600,policyObjective:'Deleted old objective',policyObjectiveDescription:'Historical label retained',selectedObjectiveContent:'Deleted old objective\n\nHistorical label retained'};
 const createdRows=new Map<string,number[]>();
 const createdWorkspaceIds:number[]=[];
 let base:any,target:any;
@@ -99,8 +102,10 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await seed('companies',"INSERT INTO companies(id,name,ownerAccountId,status) VALUES(?,?,?,'Activa'),(?,?,?,'Activa')",[C,'Annual fixture',actor.accountId,OTHER,'Annual other fixture',actor.accountId]);
     await seed('processes',"INSERT INTO processes(id,companyId,name,processType) VALUES(?,?,?,'soporte'),(?,?,?,'soporte'),(?,?,?,'soporte')",[P,C,'Annual process',P2,OTHER,'Annual other process',EMPTY,C,'Annual empty process']);
     await seed('companyInfo','INSERT INTO companyInfo(id,companyId,proposito,mision,vision) VALUES(?,?,?,?,?)',[ROW,C,'Purpose','Mission','Vision']);
-    await seed('policies',"INSERT INTO policies(id,companyId,versionNo,policyText) VALUES(?,?,?,?)",[ROW,C,'v2026','Policy']);
-    await seed('policyObjectives','INSERT INTO policyObjectives(id,policyId,objective,orderIndex) VALUES(?,?,?,0)',[ROW,ROW,'Policy objective']);
+    await seed('policies',"INSERT INTO policies(id,companyId,versionNo,policyText) VALUES(?,?,?,?)",[ROW,C,'v2026','Policy'],[ROW]);
+    await seed('policies',"INSERT INTO policies(id,companyId,versionNo,policyText) VALUES(?,?,?,?)",[ROW+602,OTHER,'v2026','Foreign policy'],[ROW+602]);
+    await seed('policyObjectives','INSERT INTO policyObjectives(id,policyId,objective,orderIndex) VALUES(?,?,?,0)',[ROW,ROW,'Policy objective'],[ROW]);
+    await seed('policyObjectives','INSERT INTO policyObjectives(id,policyId,objective,orderIndex) VALUES(?,?,?,0)',[ROW+601,ROW+602,'Foreign objective'],[ROW+601]);
     await seed('strategicObjectives','INSERT INTO strategicObjectives(id,companyId,objective,startYear,endYear,orderIndex) VALUES(?,?,?,2026,2030,0)',[ROW,C,'Exact OE']);
     await seed('strategicObjectiveMeasurementConfigs','INSERT INTO strategicObjectiveMeasurementConfigs(id,companyId,objectiveId,initialSituation,expectedResult,indicator,unit,deadline) VALUES(?,?,?,?,?,?,?,?)',[ROW,C,ROW,'Initial','Expected','Measure','unit','2026-12-01']);
     await seed('strategicObjectiveMeasurements','INSERT INTO strategicObjectiveMeasurements(id,companyId,objectiveId,measurementDate,value,observation,evidence,percent) VALUES(?,?,?,?,?,?,?,?)',[ROW,C,ROW,'2026-11-01',9,'Old observation','Old ref',90]);
@@ -133,6 +138,7 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     const matrixFixture=JSON.parse(fodaFixture.matrixData);
     matrixFixture[1].acciones=[{id:'otg-child-only',accion:'Migrate child of excluded OTG',fechaImplementacion:'2027-01-21',porcentajeCompletado:100}];
     await q('UPDATE processFODA SET matrixData=? WHERE id=?',[JSON.stringify(matrixFixture),ROW]);
+    await q('UPDATE processFODA SET strengths=? WHERE id=?',[JSON.stringify([historicalStrength]),ROW]);
     base=await getWorkspaceForScope(C,2026);
     beforeHash=await sourceDigest();
   },60000);
@@ -211,6 +217,30 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
       const annualOtgSource=exactOtgSnapshot(base.id,sourceFoda,a.navigation);
       await seed('planningCycleDecisions','INSERT INTO planningCycleDecisions(id,targetCycleId,itemType,sourceItemKey,title,sourcePayloadJson,decision) VALUES(?,?,?,?,?,?,?)',[ROW+i,ROW,'otg',`schedule:${a.id}`,a.action,JSON.stringify({source:'consolidated_schedule',activity:a,annualOtgSource}),decision],[ROW+i]);
     }
+    // New OO with no nested tasks reproduces the Finanzas screenshot. It must
+    // be reviewed, not silently copied under an earlier approval.
+    const [sourceOte]=await q('SELECT planningData,updatedAt FROM processTacticalObjectives WHERE id=?',[ROW]);
+    const newOo=JSON.parse(sourceOte.planningData);
+    newOo.resultKeys.push({id:'new-oo',description:'New operational objective',endDate:'2027-01-22',tasks:[]});
+    await q('UPDATE processTacticalObjectives SET planningData=?,updatedAt=? WHERE id=?',[JSON.stringify(newOo),sourceOte.updatedAt,ROW]);
+    try {
+      await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/New operational objective.*Actualizar preparación/);
+      expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    } finally {
+      await q('UPDATE processTacticalObjectives SET planningData=?,updatedAt=? WHERE id=?',[sourceOte.planningData,sourceOte.updatedAt,ROW]);
+    }
+    // An existing objective belonging to another company is NOT a deleted
+    // historical objective, even if its ID was already stored in this FODA.
+    const [sourceHistory]=await q('SELECT strengths,updatedAt FROM processFODA WHERE id=?',[ROW]);
+    await q('UPDATE processFODA SET strengths=?,updatedAt=? WHERE id=?',[JSON.stringify([{...historicalStrength,policyObjectiveId:ROW+601}]),sourceHistory.updatedAt,ROW]);
+    try {
+      await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/fuera del alcance/);
+      expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+      expect(await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processFODA'))}`)).toEqual([]);
+    } finally {
+      await q('UPDATE processFODA SET strengths=?,updatedAt=? WHERE id=?',[sourceHistory.strengths,sourceHistory.updatedAt,ROW]);
+    }
+    expect(await sourceDigest()).toBe(beforeHash);
     // Occupied local ID from a destination edit must never be ignored or overwritten.
     const oteTable=quoteIdentifier(namespaceTable(target.id,'processTacticalObjectives'));
     await q(`INSERT INTO ${oteTable}(id,processId,name) VALUES(?,?,?)`,[ROW,P,'Destination collision']);
@@ -242,10 +272,17 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     } finally {
       await q('UPDATE processFODA SET matrixData=?,updatedAt=? WHERE id=?',[sourceFoda.matrixData,sourceFoda.updatedAt,ROW]);
     }
+    // Surviving decisions keep their original creation timestamps after refresh.
+    // A later markReady preparation, followed by approval, is the new epoch.
+    await q('UPDATE planningCycleDecisions SET createdAt=DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY) WHERE targetCycleId=?',[ROW]);
+    await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/cambió desde preparación/);
+    await q('UPDATE planningCycles SET preparedAt=CURRENT_TIMESTAMP,managerReviewedAt=CURRENT_TIMESTAMP WHERE id=?',[ROW]);
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).toEqual({alreadyIncorporated:false});
     const [ote]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processTacticalObjectives'))}`);
     const plan=JSON.parse(ote.planningData);expect(plan.resultKeys).toHaveLength(1);expect(plan.resultKeys[0].tasks).toHaveLength(1);expect(plan.resultKeys[0].tasks[0]).toMatchObject({id:'task-migrate',percentageCompleted:0});
     const [foda]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processFODA'))}`);expect(JSON.parse(foda.matrixData).map((r:any)=>r.id)).toEqual(['otg-migrate','otg-close']);
+    expect(JSON.parse(foda.strengths)).toEqual([historicalStrength]);
+    expect(await q(`SELECT id FROM ${quoteIdentifier(namespaceTable(target.id,'policyObjectives'))} WHERE id=?`,[ROW+600])).toEqual([]);
     const [otg,childOnlyOtg]=JSON.parse(foda.matrixData);
     expect(otg).toMatchObject({situacionInicial:'Narrative 2026 preserved',resultadoEsperado:'Expected intact',indicador:'Measure intact',puntoPartida:10,puntoLlegada:100,alcanzado:null,porcentajeAlcanzadoOTG:0,porcentajeCumplimiento:0,observacion:''});
     expect(otg.acciones).toHaveLength(1);

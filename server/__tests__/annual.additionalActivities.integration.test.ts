@@ -113,7 +113,12 @@ describe('annual additional activities MySQL (exclusive 998730xxx fixtures)',()=
     const [cycle]=await q('SELECT * FROM planningCycles WHERE companyId=? AND processId=? AND cycleYear=2027',[C,P]);
     const decisions=await q('SELECT * FROM planningCycleDecisions WHERE targetCycleId=? ORDER BY id',[cycle.id]);
     for(const d of decisions){const nav=JSON.parse(d.sourcePayloadJson).activity.navigation;const selected=d.itemType==='linked_commitment'?![R+9,R+10,R+20,R+30,R+31].includes(nav.commitmentId):[R,R+1].includes(nav.periodId);await q('UPDATE planningCycleDecisions SET decision=?,decidedAt=NULL WHERE id=?',[selected?'migrate':nav.commitmentId===R+10||nav.commitmentId===R+31||nav.periodId===R+3?'review':'close',d.id]);}
-    await q("UPDATE planningCycles SET status='ready',managerApprovalStatus='approved',managerReviewedAt=CURRENT_TIMESTAMP WHERE id=?",[cycle.id]);
+    const caller=app.createCaller(ctx()).planningCycles;
+    await caller.markReady({companyId:C,cycleId:cycle.id});
+    await caller.reviewByManager({companyId:C,cycleId:cycle.id,decision:'approved'});
+    const [approved]=await q('SELECT preparedAt,managerReviewedAt,managerApprovalStatus FROM planningCycles WHERE id=?',[cycle.id]);
+    expect(approved.managerApprovalStatus).toBe('approved');
+    expect(approved.preparedAt.getTime()).toBeLessThanOrEqual(approved.managerReviewedAt.getTime());
     const before=await targetDigest();
     const [control]=await q('SELECT acceptanceCriteria,updatedAt FROM processOutputReleaseControls WHERE id=?',[R]);
     await q('UPDATE processOutputReleaseControls SET acceptanceCriteria=?,updatedAt=? WHERE id=?',['Changed hidden definition',control.updatedAt,R]);

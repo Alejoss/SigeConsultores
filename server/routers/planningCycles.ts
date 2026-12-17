@@ -9,6 +9,7 @@ import { getAnnualScope, runInAnnualScope } from "../annual/runtime";
 import { getWorkspaceForScope, getProcessWorkspaceStatus, incorporateApprovedProcess, listWorkspaces } from "../annual/store";
 import { additionalActivitySnapshot } from "../annual/additionalActivities";
 import { exactOtgSnapshot, parseOtgMatrix } from "../annual/otgActivities";
+import { annualHash } from "../annual/migration";
 import {
   accounts,
   annualWorkspaces,
@@ -81,6 +82,35 @@ function parsePayload(value: string): Record<string, any> {
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
+  }
+}
+
+// A schedule activity keeps its identity even when its type changes.
+function cycleItemKey(item: Pick<CycleCandidate, "itemType" | "sourceItemKey">): string {
+  return item.sourceItemKey.startsWith("schedule:") ? item.sourceItemKey : `${item.itemType}:${item.sourceItemKey}`;
+}
+
+function uniqueCycleItems<T extends Pick<CycleCandidate, "itemType" | "sourceItemKey">>(items: T[], label: string): Map<string, T> {
+  const byKey = new Map<string, T>();
+  for (const item of items) {
+    const key = cycleItemKey(item);
+    if (byKey.has(key)) throw new Error(`Identidad duplicada ${key} en ${label}; se requiere revisión antes de actualizar la preparación.`);
+    byKey.set(key, item);
+  }
+  return byKey;
+}
+
+function comparableCyclePayload(value: string): unknown {
+  try {
+    const payload = JSON.parse(value);
+    if (payload?.activity && typeof payload.activity === "object" && !Array.isArray(payload.activity)) {
+      const { daysRemaining: _daysRemaining, ...activity } = payload.activity;
+      return { ...payload, activity };
+    }
+    return payload;
+  } catch {
+    // An invalid legacy snapshot is different from a valid current candidate.
+    return value;
   }
 }
 
@@ -323,14 +353,38 @@ export const planningCyclesRouter = router({
           }
           const [locked] = await tx.select().from(planningCycles).where(eq(planningCycles.id, existing.id)).for("update");
           if (!locked || !["in_review", "ready"].includes(locked.status)) throw new Error("El ciclo cambió mientras se preparaba; no se modifica un proceso incorporado");
-          const prior = await tx.select().from(planningCycleDecisions).where(eq(planningCycleDecisions.targetCycleId, locked.id));
-          const priorKeys = new Set(prior.map(d => `${d.itemType}:${d.sourceItemKey}`));
-          const missing = candidates.filter(candidate => !priorKeys.has(`${candidate.itemType}:${candidate.sourceItemKey}`));
-          if (missing.length) {
+          const prior = await tx.select().from(planningCycleDecisions).where(eq(planningCycleDecisions.targetCycleId, locked.id)).for("update");
+          const candidatesByKey = uniqueCycleItems(candidates, "las actividades fuente");
+          const priorByKey = uniqueCycleItems(prior, "las decisiones previas");
+          const disappeared = prior.filter(decision => !candidatesByKey.has(cycleItemKey(decision)));
+          if (disappeared.length) {
+            throw new Error(`Hay elementos de la preparación que ya no existen en la fuente (${disappeared.map(d => d.sourceItemKey).join(", ")}); se requiere revisión. No se borraron ni inventaron decisiones.`);
+          }
+          const missing = candidates.filter(candidate => !priorByKey.has(cycleItemKey(candidate)));
+          const updated = candidates.flatMap(candidate => {
+            const decision = priorByKey.get(cycleItemKey(candidate));
+            if (!decision) return [];
+            const unchanged = decision.itemType === candidate.itemType
+              && decision.title === candidate.title
+              && decision.description === candidate.description
+              && String(decision.completionPercent) === candidate.completionPercent.toFixed(2)
+              && annualHash(comparableCyclePayload(decision.sourcePayloadJson)) === annualHash(comparableCyclePayload(candidate.sourcePayloadJson));
+            return unchanged ? [] : [{ decision, candidate }];
+          });
+          if (missing.length || updated.length) {
             await tx.update(planningCycles).set({
               status: "in_review", managerApprovalStatus: "pending", managerReviewedByAccountId: null,
               managerReviewedAt: null, managerReviewNote: null,
             }).where(eq(planningCycles.id, locked.id));
+            for (const { decision, candidate } of updated) {
+              await tx.update(planningCycleDecisions).set({
+                itemType: candidate.itemType, title: candidate.title, description: candidate.description,
+                completionPercent: candidate.completionPercent.toFixed(2), sourcePayloadJson: candidate.sourcePayloadJson,
+                decision: "pending", decisionNote: null, decidedByAccountId: null, decidedAt: null,
+              }).where(and(eq(planningCycleDecisions.id, decision.id), eq(planningCycleDecisions.targetCycleId, locked.id)));
+            }
+          }
+          if (missing.length) {
             await tx.insert(planningCycleDecisions).values(missing.map(candidate => ({
               targetCycleId: locked.id, sourceCycleId: locked.sourceCycleId, itemType: candidate.itemType,
               sourceItemKey: candidate.sourceItemKey, title: candidate.title, description: candidate.description,
@@ -338,13 +392,14 @@ export const planningCyclesRouter = router({
               decision: "pending" as const,
             })));
           }
-          // Existing approved payloads/choices are immutable here, even if stale.
-          // Refresh is explicit mutation, never a GET and never approval inheritance.
-          return { cycleId: locked.id, created: false, itemCount: missing.length };
+          // Unchanged snapshots and choices stay intact. Refresh is explicit,
+          // never a GET and never approval inheritance for changed/new items.
+          return { cycleId: locked.id, created: false, itemCount: missing.length + updated.length, addedCount: missing.length, updatedCount: updated.length };
         });
       }
 
       const candidates = await buildCandidates(input.companyId, input.processId, sourceYear);
+      uniqueCycleItems(candidates, "las actividades fuente");
       const activation = await getOrCreateActivation(input.companyId, input.targetYear, ctx.user?.id);
       let [sourceCycle] = await db.select().from(planningCycles).where(and(
         eq(planningCycles.companyId, input.companyId),

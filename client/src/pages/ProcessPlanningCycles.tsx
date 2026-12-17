@@ -80,7 +80,9 @@ export default function ProcessPlanningCycles() {
     onSuccess: async (result) => {
       toast.success(result.created
         ? `Borrador preparado con ${result.itemCount} elementos para revisar.`
-        : "Preparación revisada. Consulte los elementos pendientes del proceso.");
+        : result.itemCount > 0
+          ? `Preparación actualizada: ${result.itemCount} elementos nuevos o modificados requieren decisión. Después, marca listo y solicita nueva aprobación de Gerencia.`
+          : "La preparación no tiene actividades nuevas ni modificadas. Las decisiones vigentes se conservan.");
       await refresh();
     },
     onError: (error) => toast.error(error.message),
@@ -283,7 +285,7 @@ export default function ProcessPlanningCycles() {
                     <AlertTitle className="text-violet-900">OTG y tareas: decisiones independientes</AlertTitle>
                     <AlertDescription className="text-violet-900">
                       La acción general y cada tarea planificada del OTG aparecen por separado. Migrar la acción general no migra todas sus tareas.
-                      {" "}Si la preparación anterior no incluía las tareas, pulsa Actualizar preparación: se conservan las decisiones previas y solo se añaden las tareas faltantes para que elijas cuáles migrar.
+                      {" "}Pulsa Actualizar preparación para incluir tareas faltantes o revisar las que cambiaron. Las decisiones de elementos sin cambios se conservan; los nuevos o modificados quedan pendientes de decisión.
                       {" "}Después marca el proceso como listo y solicita nueva aprobación de Gerencia. No necesitas volver a cargar la información de {targetYear - 1}.
                     </AlertDescription>
                   </Alert>
@@ -294,7 +296,7 @@ export default function ProcessPlanningCycles() {
                       {prepareMutation.isPending ? <Loader2 className="animate-spin" size={15} /> : <RefreshCw size={15} />}
                       Actualizar preparación
                     </Button>
-                    <p className="text-xs text-slate-500">Busca elementos nuevos sin reemplazar decisiones previas. Si se añaden, el proceso deberá revisarse y aprobarse nuevamente.</p>
+                    <p className="text-xs text-slate-500">Conserva las decisiones vigentes y deja pendientes solo los elementos nuevos o modificados. Después deberán revisarse y aprobarse nuevamente.</p>
                   </div>
                 )}
               </CardHeader>
