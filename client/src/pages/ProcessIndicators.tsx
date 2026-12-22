@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis as RadarAngleAxis, Tooltip } from "recharts";
 import { calculateStakeholderActionProgress, latestStakeholderActionRows } from "@shared/stakeholderActionProgress";
 import { ObjectiveResultSummary } from "@/components/ObjectiveResultSummary";
+import { OperationalReportIndicators } from "@/components/OperationalReportIndicators";
 import { calculateObjectiveResultMetrics, formatObjectivePercent } from "@shared/objectiveResultMetrics";
 import { calculateOtgResultMetrics } from "@shared/otgResultMetrics";
 import { calculateTolerableObjectiveResult, tolerableMarginStatusLabel } from "@shared/tolerableMargin";
@@ -960,6 +961,7 @@ export default function ProcessIndicators() {
             ))}
           </div>
         )}
+        {canNavigateArea && verifiedCompanyId && <OperationalReportIndicators companyId={verifiedCompanyId} processId={processId} />}
       </div>
     </div>
   );

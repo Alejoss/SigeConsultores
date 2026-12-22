@@ -162,6 +162,16 @@ vi.mock("@/lib/trpc", () => ({
       updateInspection: { useMutation: () => ({ isPending: false }) },
       deleteInspection: { useMutation: () => ({ isPending: false }) },
     },
+    operationalReports: {
+      listReceived: {
+        useQuery: () => ({
+          data: [],
+          isLoading: false,
+          error: null,
+          refetch: mocks.refetch,
+        }),
+      },
+    },
     linkedCommitments: {
       listByProcess: {
         useQuery: () => ({

@@ -44,6 +44,9 @@ vi.mock("@/lib/trpc", async () => {
       processMap: {
         get: { useQuery: () => ({ data: { companyId: mocks.verifiedCompany }, error: null }) },
       },
+      operationalReports: {
+        listReceived: { useQuery: () => ({ data: [], isLoading: false, error: null, refetch: mocks.refetch }) },
+      },
       linkedCommitments: {
         listByProcess: {
           useQuery: () => ({

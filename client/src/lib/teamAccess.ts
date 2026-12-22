@@ -48,7 +48,7 @@ export function processAccessLevel(
   );
 }
 export const PROCESS_ROUTES =
-  /^\/(?:process-(?:characterization|output-release|resources|stakeholder-criticality|foda|risk-matrix|tactical-objectives|compliances|trainings|schedule|indicators|meetings|participants|planning-cycles|dashboard)|tactical-(?:definition|planning)|subprocess-map|procedures-characterization|linked-commitments)(?:\/|$)/;
+  /^\/(?:process-(?:characterization|output-release|reports|resources|stakeholder-criticality|foda|risk-matrix|tactical-objectives|compliances|trainings|schedule|indicators|meetings|participants|planning-cycles|dashboard)|tactical-(?:definition|planning)|subprocess-map|procedures-characterization|linked-commitments)(?:\/|$)/;
 export function routeModule(path: string): TeamModuleKey | null {
   const route = path.split("?")[0];
   if (route === "/strategic-trends") {

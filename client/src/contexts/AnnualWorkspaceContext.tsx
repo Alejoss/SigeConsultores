@@ -18,7 +18,7 @@ import { toast } from "sonner";
 const Context = createContext<{ companyId: number | null; year: number; overview?: AnnualOverview; closed: boolean }>({ companyId: null, year: 2026, closed: false });
 export function useAnnualWorkspace() { return useContext(Context); }
 const publicRoutes = /^\/(?:$|login|home|manager-access(?:-success)?|manager-confirmation|process-leader-access-success|setup-|forgot-|reset-|change-password|request-access|process-owner-invitation|process-leader-invitation|process-leader-pin-recovery|admin-)/;
-const processBusinessRoutes = /^\/(?:process-(?:characterization|output-release|resources|stakeholder-criticality|foda|risk-matrix|tactical-objectives|compliances|trainings|schedule|indicators|meetings)|tactical-(?:definition|planning)|subprocess-map|flowchart|procedures-characterization|linked-commitments)(?:\/|$)/;
+const processBusinessRoutes = /^\/(?:process-(?:characterization|output-release|reports|resources|stakeholder-criticality|foda|risk-matrix|tactical-objectives|compliances|trainings|schedule|indicators|meetings)|tactical-(?:definition|planning)|subprocess-map|flowchart|procedures-characterization|linked-commitments)(?:\/|$)/;
 export function AnnualWorkspaceFrame({ children }: { children: ReactNode }) {
   const team = useTeamAccessState();
   const [location, navigate] = useLocation();

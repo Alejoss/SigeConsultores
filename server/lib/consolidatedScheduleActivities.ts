@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { desc, eq } from "drizzle-orm";
 import { getDb } from "../db";
+import { listReportsForScheduleProcess } from "./operationalReports";
 import {
   calculateActivityProgress,
   dateAtNoon,
@@ -27,7 +28,8 @@ export interface ConsolidatedScheduleActivity {
     | "objective"
     | "compliance"
     | "linked_commitment"
-    | "output_release";
+    | "output_release"
+    | "operational_report";
   element: string;
   action: string;
   dueDate: Date;
@@ -71,6 +73,10 @@ export interface ConsolidatedScheduleActivity {
         destination: "output_release";
         controlId: number;
         periodId: number;
+      }
+    | {
+        destination: "operational_report";
+        reportId: number;
       };
 }
 
@@ -153,6 +159,8 @@ function getBadgeInfo(
         badge: "Control de salidas",
         color: "bg-indigo-100 text-indigo-800 border-indigo-300",
       };
+    case "operational_report":
+      return { badge: "Reporte", color: "bg-cyan-100 text-cyan-800 border-cyan-300" };
   }
 }
 
@@ -546,6 +554,24 @@ export async function getConsolidatedScheduleActivities(
         },
       });
     }
+  }
+
+  // 7. Reportes compartidos. Visita no crea otra actividad; sin fecha de
+  // solución no se inventa vencimiento. Recibido nunca equivale a cumplido.
+  for (const report of await listReportsForScheduleProcess(processId)) {
+    if (!report.estimatedSolutionDate) continue;
+    const dueDate = new Date(`${report.estimatedSolutionDate}T12:00:00`);
+    if (Number.isNaN(dueDate.getTime())) continue;
+    const badge = getBadgeInfo("operational_report");
+    activities.push({
+      id: `operational-report:${report.id}`, type: "operational_report",
+      element: `Reporte · ${report.originYear}`, action: report.title,
+      dueDate, completed: report.status === "resolved" ? "SI" : "NO",
+      completionField: "Resolución", badge: badge.badge, badgeColor: badge.color,
+      daysRemaining: calculateDaysRemaining(dueDate),
+      completionPercentage: report.status === "resolved" ? 100 : 0,
+      navigation: { destination: "operational_report", reportId: report.id },
+    });
   }
 
   const uniqueActivities = new Map<string, ConsolidatedScheduleActivity>();

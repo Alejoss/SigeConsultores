@@ -13,6 +13,7 @@ export function annualActivityIdentity(activity: ConsolidatedScheduleActivity): 
     case "compliance": return `compliance:${nav.activityId}:${nav.occurrenceDate}`;
     case "linked_commitment": return `commitment:${nav.commitmentId}`;
     case "output_release": return `release:${nav.controlId}:${nav.periodId}`;
+    case "operational_report": return `operational-report:${nav.reportId}`;
   }
 }
 

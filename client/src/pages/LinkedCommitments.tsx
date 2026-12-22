@@ -17,6 +17,11 @@ import {
 import DashboardLayout from "@/components/DashboardLayout";
 import { AnnualHistoricalPendingPanel } from "@/components/AnnualHistoricalPendingPanel";
 import { ProcessQuickNavigation } from "@/components/ProcessQuickNavigation";
+import { OperationalReportCard } from "@/components/OperationalReportCard";
+import { useAnnualExitGuard } from "@/hooks/useAnnualExitGuard";
+import { flushAnnualExitGuards } from "@/lib/annualNavigation";
+import { getProcessCharacterizationHref } from "@/lib/processQuickNavigation";
+import type { OperationalReport } from "@shared/operationalReports";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -294,13 +299,15 @@ export default function LinkedCommitments() {
   const companyFromUrl = Number(url.get("companyId"));
   const processFromUrl = Number(url.get("processId"));
   const focusCommitmentId = Number(url.get("focusCommitmentId"));
+  const focusReportId = Number(url.get("focusReportId"));
   const companyId =
+    (companyFromUrl > 0 ? companyFromUrl : null) ||
     processLeaderSession?.companyId ||
     (isManagerLogin ? managerCompanyId : null) ||
-    (companyFromUrl > 0 ? companyFromUrl : null);
+    null;
   const processId =
-    processLeaderSession?.processId ||
-    (processFromUrl > 0 ? processFromUrl : null);
+    (processFromUrl > 0 ? processFromUrl : null) ||
+    processLeaderSession?.processId || null;
   const evidenceInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const [showOwnForm, setShowOwnForm] = useState(false);
   const [ownDraft, setOwnDraft] = useState({
@@ -323,6 +330,16 @@ export default function LinkedCommitments() {
     { companyId: companyId || 0, processId: processId || 0 },
     { enabled: Boolean(companyId && processId), refetchOnWindowFocus: false }
   );
+  const reportsQuery = trpc.operationalReports.listReceived.useQuery(
+    { companyId: companyId || 0, processId: processId || 0 },
+    { enabled: Boolean(companyId && processId), refetchOnWindowFocus: false, retry: false }
+  );
+  const receivedReports = (reportsQuery.data || []) as OperationalReport[];
+  useEffect(() => {
+    if (!focusReportId || !receivedReports.some(r => r.id === focusReportId)) return;
+    const timer = window.setTimeout(() => document.getElementById(`operational-report-${focusReportId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+    return () => window.clearTimeout(timer);
+  }, [focusReportId, reportsQuery.data]);
   const evidenceQuery = trpc.linkedCommitments.listEvidence.useQuery(
     { id: evidenceTarget?.id || 0, companyId: companyId || 0 },
     { enabled: Boolean(evidenceTarget && companyId) }
@@ -403,10 +420,10 @@ export default function LinkedCommitments() {
   };
 
   const backPath = processId
-    ? `/process-characterization?processId=${processId}${companyId ? `&companyId=${companyId}` : ""}`
+    ? getProcessCharacterizationHref(processId, companyId)
     : "/process-map";
 
-  const beforeQuickNavigate = () => {
+  const beforeLegacyNavigate = () => {
     // There are no save debounces here: the shared blur/tick and mutation wait
     // cover card saves. Uploads use fetch instead of the mutation cache.
     if (uploadingFor !== null) {
@@ -422,9 +439,11 @@ export default function LinkedCommitments() {
     }
     return true;
   };
+  useAnnualExitGuard(beforeLegacyNavigate);
+  const beforeQuickNavigate = async () => beforeLegacyNavigate() && await flushAnnualExitGuards();
   const navigationBar = (
     <div className="mb-4 flex flex-wrap items-center gap-2">
-      <Button variant="outline" size="sm" onClick={() => setLocation(backPath)}>
+      <Button variant="outline" size="sm" onClick={async () => { if (await beforeQuickNavigate()) setLocation(backPath); else toast.error("Hay información pendiente de guardar. Tus cambios permanecen aquí."); }}>
         <ArrowLeft size={16} className="mr-1" />
         Volver
       </Button>
@@ -482,7 +501,7 @@ export default function LinkedCommitments() {
               Pendientes
             </p>
             <p className="text-2xl font-bold text-teal-800">
-              {commitments.filter(item => item.status === "pending").length}
+              {commitments.filter(item => item.status === "pending").length + receivedReports.filter(item => item.status !== "resolved").length}
             </p>
           </div>
         </div>
@@ -503,6 +522,9 @@ export default function LinkedCommitments() {
             </div>
           </div>
           <div className="space-y-4">
+            {reportsQuery.isLoading && <p role="status" className="text-sm text-slate-500">Cargando reportes recibidos…</p>}
+            {reportsQuery.error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{reportsQuery.error.message}<Button variant="outline" size="sm" className="ml-3" onClick={() => void reportsQuery.refetch()}>Reintentar reportes</Button></div>}
+            {receivedReports.map(report => <OperationalReportCard key={`report-${report.id}`} report={report} processId={processId} onRefresh={() => reportsQuery.refetch()} highlighted={report.id === focusReportId} />)}
             {received.length ? (
               received.map(item => (
                 <div
@@ -534,13 +556,13 @@ export default function LinkedCommitments() {
                   />
                 </div>
               ))
-            ) : (
+            ) : !receivedReports.length && !reportsQuery.isLoading && !reportsQuery.error ? (
               <Card className="border-dashed">
                 <CardContent className="py-8 text-center text-sm text-slate-500">
                   Aún no hay responsabilidades vinculadas a este proceso.
                 </CardContent>
               </Card>
-            )}
+            ) : null}
           </div>
         </section>
 

@@ -95,6 +95,7 @@ import AxisDesempeno from "./pages/AxisDesempeno";
 import ManagementSystems from "./pages/ManagementSystems";
 import ManagementSystemChecklist from "./pages/ManagementSystemChecklist";
 import LinkedCommitments from "./pages/LinkedCommitments";
+import ProcessReports from "./pages/ProcessReports";
 import ProcessMeetings from "./pages/ProcessMeetings";
 import PortalPage from "./pages/online-courses/PortalPage";
 import CatalogPanelPage from "./pages/online-courses/CatalogPanelPage";
@@ -196,6 +197,7 @@ function Router() {
         component={ProcessPlanningCycles}
       />
       <Route path={"/linked-commitments"} component={LinkedCommitments} />
+      <Route path={"/process-reports"} component={ProcessReports} />
       <Route path={"/process-meetings"} component={ProcessMeetings} />
       <Route path={"/404"} component={NotFound} />
       <Route path={"/indicators"} component={Indicators} />

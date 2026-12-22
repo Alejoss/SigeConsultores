@@ -1,3 +1,4 @@
+import { getSelectedManagementYear } from "./annualWorkspace";
 export type ScheduleNavigation =
   | {
       destination: "stakeholder";
@@ -30,6 +31,10 @@ export type ScheduleNavigation =
       destination: "output_release";
       controlId: number;
       periodId: number;
+    }
+  | {
+      destination: "operational_report";
+      reportId: number;
     };
 
 export type SchedulableActivity = {
@@ -91,6 +96,11 @@ export function getConsolidatedActivityHref(
       return withScope("/process-output-release", processId, companyId, {
         focusControlId: activity.navigation.controlId,
         focusPeriodId: activity.navigation.periodId,
+      });
+    case "operational_report":
+      return withScope("/linked-commitments", processId, companyId, {
+        focusReportId: activity.navigation.reportId,
+        managementYear: getSelectedManagementYear(companyId),
       });
   }
 }
