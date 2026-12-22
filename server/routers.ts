@@ -125,6 +125,7 @@ import { auditsInspectionsRouter } from "./routers/auditsInspections";
 import { managementSystemChecklistRouter } from "./routers/managementSystemChecklist";
 import { managementProgramsRouter } from "./routers/managementPrograms";
 import { linkedCommitmentsRouter } from "./routers/linkedCommitments";
+import { operationalReportsRouter } from "./routers/operationalReports";
 import { meetingsRouter } from "./routers/meetings";
 import { processActivitiesRouter } from "./routers/processActivities";
 import { operationalFindingsRouter } from "./routers/operationalFindings";
@@ -1020,6 +1021,7 @@ export const appRouter = router({
   managementSystemChecklist: managementSystemChecklistRouter,
   managementPrograms: managementProgramsRouter,
   linkedCommitments: linkedCommitmentsRouter,
+  operationalReports: operationalReportsRouter,
   meetings: meetingsRouter,
   operationalFindings: operationalFindingsRouter,
   stakeholderSurveys: stakeholderSurveysRouter,

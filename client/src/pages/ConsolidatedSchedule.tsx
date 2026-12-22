@@ -37,7 +37,8 @@ interface ScheduleActivity {
     | "compliance"
     | "training"
     | "linked_commitment"
-    | "output_release";
+    | "output_release"
+    | "operational_report";
   element: string;
   action: string;
   dueDate: Date | string;
@@ -174,6 +175,8 @@ export default function ConsolidatedSchedule() {
               ? "Gestión con Partes Interesadas"
               : a.type === "output_release"
                 ? "Control de salidas"
+              : a.type === "operational_report"
+                ? "Reporte"
               : a.badge,
     }));
   }, [consolidatedData]);

@@ -17,6 +17,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
   processMap: { get: { useQuery: () => ({ data: { id: 21, companyId: 7, name: "Proceso ficticio" } }) } },
   consolidatedIndicators: { getConsolidatedIndicators: { useQuery: () => ({ data: mocks.data, isLoading: false }) } },
   linkedCommitments: { listByProcess: { useQuery: () => ({ data: [], isLoading: false }) } },
+  operationalReports: { listReceived: { useQuery: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }) } },
 } }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 

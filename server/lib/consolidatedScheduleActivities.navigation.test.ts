@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { getDbMock } = vi.hoisted(() => ({ getDbMock: vi.fn() }));
 
 vi.mock("../db", () => ({ getDb: getDbMock }));
+vi.mock("./operationalReports", () => ({ listReportsForScheduleProcess: vi.fn(async () => []) }));
 
 import {
   criticalityMatrix,

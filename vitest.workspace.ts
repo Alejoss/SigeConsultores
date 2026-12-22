@@ -37,6 +37,8 @@ const clientDomTests = [
   "client/src/pages/__tests__/*.processContext.test.tsx",
   "client/src/components/__tests__/ProcessLinkDialog.refresh.test.tsx",
   "client/src/components/__tests__/OperationalFindingDraft.test.tsx",
+  "client/src/pages/__tests__/ProcessReports.test.tsx",
+  "client/src/components/__tests__/OperationalReportCard.test.tsx",
 ];
 
 /** Component specs pending alignment with current UI (were not executed before Vitest client project). */

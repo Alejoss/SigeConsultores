@@ -3320,3 +3320,56 @@ export const annualHistoricalResolutions = mysqlTable("annualHistoricalResolutio
 }));
 export type AnnualHistoricalResolution = typeof annualHistoricalResolutions.$inferSelect;
 export type InsertAnnualHistoricalResolution = typeof annualHistoricalResolutions.$inferInsert;
+
+/** Reportes entre áreas: registro único compartido, no se clona por año. */
+export const operationalReports = mysqlTable("operationalReports", {
+  id: int("id").autoincrement().primaryKey(),
+  companyId: int("companyId").notNull(),
+  sourceProcessId: int("sourceProcessId").notNull(),
+  responsibleProcessId: int("responsibleProcessId"),
+  clientKey: varchar("clientKey", { length: 64 }).notNull(),
+  title: varchar("title", { length: 255 }).notNull().default(""),
+  description: text("description").notNull(),
+  location: varchar("location", { length: 255 }).notNull().default(""),
+  priority: mysqlEnum("priority", ["normal", "urgent"]).notNull().default("normal"),
+  status: mysqlEnum("status", ["draft", "sent", "received", "in_attention", "resolved"]).notNull().default("draft"),
+  originYear: int("originYear").notNull(),
+  originWorkspaceId: int("originWorkspaceId"),
+  receivedAt: timestamp("receivedAt", { fsp: 3 }),
+  receivedBy: varchar("receivedBy", { length: 255 }),
+  resolvedAt: timestamp("resolvedAt", { fsp: 3 }),
+  resolvedYear: int("resolvedYear"),
+  visitDate: date("visitDate", { mode: "string" }),
+  estimatedSolutionDate: date("estimatedSolutionDate", { mode: "string" }),
+  version: int("version").notNull().default(1),
+  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { fsp: 3 }).defaultNow().onUpdateNow().notNull(),
+}, t => [
+  unique("operational_report_client_key").on(t.companyId, t.sourceProcessId, t.clientKey),
+  index("operational_report_source").on(t.companyId, t.sourceProcessId),
+  index("operational_report_receiver").on(t.companyId, t.responsibleProcessId),
+]);
+export const operationalReportEvents = mysqlTable("operationalReportEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  reportId: int("reportId").notNull(),
+  kind: varchar("kind", { length: 48 }).notNull(),
+  note: text("note"),
+  actorName: varchar("actorName", { length: 255 }).notNull(),
+  attentionYear: int("attentionYear").notNull(),
+  clientEventKey: varchar("clientEventKey", { length: 64 }),
+  snapshotJson: longtext("snapshotJson").notNull(),
+  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
+}, t => [
+  index("operational_report_event_history").on(t.reportId, t.createdAt),
+  unique("operational_report_event_key").on(t.reportId, t.clientEventKey),
+]);
+export const operationalReportFiles = mysqlTable("operationalReportFiles", {
+  id: int("id").autoincrement().primaryKey(),
+  reportId: int("reportId").notNull(),
+  fileName: varchar("fileName", { length: 255 }).notNull(),
+  mimeType: varchar("mimeType", { length: 100 }).notNull(),
+  fileKey: varchar("fileKey", { length: 1024 }).notNull(),
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  kind: mysqlEnum("kind", ["request", "evidence"]).notNull(),
+  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
+}, t => [index("operational_report_file_history").on(t.reportId, t.createdAt)]);

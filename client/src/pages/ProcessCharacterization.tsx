@@ -118,6 +118,7 @@ const CHARACTERIZATION_MODULE_GROUPS: CharacterizationModuleGroup[] = [
         icon: "🔗",
       },
       { id: "reuniones", label: "Reuniones", icon: "🤝" },
+      { id: "reportes", label: "Reportes", icon: "📋" },
     ],
   },
   {
@@ -428,6 +429,7 @@ export default function ProcessCharacterization() {
       cronograma: `/consolidated-schedule${qs}`,
       "compromisos-vinculados": `/linked-commitments${qs}`,
       reuniones: `/process-meetings${qs}`,
+      reportes: `/process-reports${qs}`,
       indicadores: `/process-indicators${qs}`,
       participantes: `/process-participants${qs}`,
       recursos: `/process-resources${qs}`,

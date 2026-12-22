@@ -39,10 +39,11 @@ COPY --from=builder /app/scripts/annual-additive-schema.mjs ./scripts/annual-add
 COPY --from=builder /app/scripts/finding-tasks-additive-schema.mjs ./scripts/finding-tasks-additive-schema.mjs
 COPY --from=builder /app/scripts/course-reading-additive-schema.mjs ./scripts/course-reading-additive-schema.mjs
 COPY --from=builder /app/scripts/team-access-additive-schema.mjs ./scripts/team-access-additive-schema.mjs
+COPY --from=builder /app/scripts/operational-reports-additive-schema.mjs ./scripts/operational-reports-additive-schema.mjs
 COPY --from=builder /app/shared/teamAccess.ts ./shared/teamAccess.ts
 
 # Resolve bootstrap imports in the final image without connecting to MySQL.
-RUN node --input-type=module -e "await import('./scripts/annual-additive-schema.mjs'); await import('./scripts/course-reading-additive-schema.mjs')"
+RUN node --input-type=module -e "await import('./scripts/annual-additive-schema.mjs'); await import('./scripts/course-reading-additive-schema.mjs'); await import('./scripts/operational-reports-additive-schema.mjs')"
 
 # Windows checkouts suelen guardar .sh con CRLF; el shebang /bin/sh\r rompe el arranque ("no such file or directory").
 RUN sed -i 's/\r$//' ./docker/entrypoint.sh && chmod +x ./docker/entrypoint.sh

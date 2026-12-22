@@ -32,6 +32,7 @@ const PROCESS_PREPARATION_ROUTERS = new Set([
   "processResources", "processFODA", "processRiskMatrix", "processTacticalObjectives",
   "processStakeholderCriticality", "stakeholderCriticality", "criticalityMatrix", "procedures",
   "processCompliances", "processSchedule", "processIndicators", "processOutputRelease", "stakeholderSurveys",
+  "operationalReports",
 ]);
 
 export function usesAnnualBusinessScope(path: string): boolean {
