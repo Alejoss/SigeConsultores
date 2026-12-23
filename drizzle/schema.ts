@@ -16,6 +16,7 @@ import {
   primaryKey,
 } from "drizzle-orm/mysql-core";
 
+import { sql } from "drizzle-orm";
 import { TEAM_MODULE_KEYS, TEAM_ACCESS_LEVELS } from "../shared/teamAccess";
 
 /**
@@ -3342,8 +3343,9 @@ export const operationalReports = mysqlTable("operationalReports", {
   visitDate: date("visitDate", { mode: "string" }),
   estimatedSolutionDate: date("estimatedSolutionDate", { mode: "string" }),
   version: int("version").notNull().default(1),
-  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt", { fsp: 3 }).defaultNow().onUpdateNow().notNull(),
+  createdAt: timestamp("createdAt", { fsp: 3 }).default(sql`CURRENT_TIMESTAMP(3)`).notNull(),
+  // onUpdateNow() emits CURRENT_TIMESTAMP without precision, invalid for timestamp(3) in MySQL.
+  updatedAt: timestamp("updatedAt", { fsp: 3 }).default(sql`CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)`).notNull(),
 }, t => [
   unique("operational_report_client_key").on(t.companyId, t.sourceProcessId, t.clientKey),
   index("operational_report_source").on(t.companyId, t.sourceProcessId),
@@ -3358,7 +3360,7 @@ export const operationalReportEvents = mysqlTable("operationalReportEvents", {
   attentionYear: int("attentionYear").notNull(),
   clientEventKey: varchar("clientEventKey", { length: 64 }),
   snapshotJson: longtext("snapshotJson").notNull(),
-  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
+  createdAt: timestamp("createdAt", { fsp: 3 }).default(sql`CURRENT_TIMESTAMP(3)`).notNull(),
 }, t => [
   index("operational_report_event_history").on(t.reportId, t.createdAt),
   unique("operational_report_event_key").on(t.reportId, t.clientEventKey),
@@ -3371,5 +3373,5 @@ export const operationalReportFiles = mysqlTable("operationalReportFiles", {
   fileKey: varchar("fileKey", { length: 1024 }).notNull(),
   contentHash: varchar("contentHash", { length: 64 }).notNull(),
   kind: mysqlEnum("kind", ["request", "evidence"]).notNull(),
-  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
+  createdAt: timestamp("createdAt", { fsp: 3 }).default(sql`CURRENT_TIMESTAMP(3)`).notNull(),
 }, t => [index("operational_report_file_history").on(t.reportId, t.createdAt)]);
