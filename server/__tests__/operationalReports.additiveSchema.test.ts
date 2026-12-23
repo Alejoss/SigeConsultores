@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
+import { operationalReports, operationalReportEvents, operationalReportFiles } from "../../drizzle/schema";
 import { extendOperationalReportSchema, reportCreateTableSql, reportTableDefinitions } from "../../scripts/operational-reports-additive-schema.mjs";
 
 const definitions: Record<string, {
@@ -45,6 +47,19 @@ describe("Bootstrap compartido aditivo de Reportes", () => {
     await expect(extendOperationalReportSchema(connection, () => {})).resolves.toEqual({ checked: 3, added: 0 });
     expect(connection.calls.every(sql => sql.startsWith("SELECT"))).toBe(true);
     expect(() => reportCreateTableSql("companies")).toThrow("no autorizada");
+  });
+  it("mantiene la precisión de milisegundos en el SQL Drizzle y el bootstrap MySQL", () => {
+    const dialect = new MySqlDialect();
+    for (const table of [operationalReports, operationalReportEvents, operationalReportFiles]) {
+      expect(table.createdAt.getSQLType()).toBe("timestamp(3)");
+      expect(dialect.sqlToQuery(table.createdAt.default!).sql).toBe("CURRENT_TIMESTAMP(3)");
+    }
+    expect(operationalReports.updatedAt.getSQLType()).toBe("timestamp(3)");
+    expect(operationalReports.updatedAt.hasOnUpdateNow).toBeFalsy();
+    expect(dialect.sqlToQuery(operationalReports.updatedAt.default!).sql)
+      .toBe("CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)");
+    expect(reportCreateTableSql("operationalReports"))
+      .toContain("`updatedAt` timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)");
   });
   it("valida todos los esquemas presentes antes de cualquier CREATE y rechaza incompatibilidad", async () => {
     const connection = fakeConnection(["operationalReports"], true);
