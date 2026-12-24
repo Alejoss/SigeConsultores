@@ -53,6 +53,7 @@ export const integrationTestFiles = [
   "server/__tests__/objectiveNarratives.integration.test.ts",
   "server/__tests__/policyObjectiveTraceability.integration.test.ts",
   "server/__tests__/onlineCourses.integration.test.ts",
+  "server/__tests__/interactiveCourses.integration.test.ts",
   "server/__tests__/onlineCourseManagementAccess.integration.test.ts",
   "server/__tests__/onlineCourseWorkerRetirement.integration.test.ts",
   "server/__tests__/strategicObjectiveMeasurement.integration.test.ts",

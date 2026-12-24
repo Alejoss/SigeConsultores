@@ -13,6 +13,9 @@ TEAM_ACCESS_BOOTSTRAP_PRODUCTION=true node scripts/team-access-additive-schema.m
 echo "[entrypoint] Ensuring additive shared operational-report tables..."
 OPERATIONAL_REPORTS_BOOTSTRAP_PRODUCTION=true node scripts/operational-reports-additive-schema.mjs
 
+echo "[entrypoint] Ensuring additive canonical interactive-course tables..."
+COURSE_INTERACTIVE_BOOTSTRAP_PRODUCTION=true node scripts/course-interactive-additive-schema.mjs
+
 if [ "${RUN_DB_PUSH_ON_STARTUP:-true}" = "true" ]; then
   echo "[entrypoint] Preparing legacy schema (non-interactive)..."
   node scripts/pre-push-schema-compat.mjs

@@ -3,6 +3,7 @@ import { trpc } from "@/lib/trpc";
 import { coursePath } from "./coursePaths";
 import { LoginForm, Shell } from "./PortalPage";
 import { CourseContentRemovalButton } from "./CourseContentRemovalButton";
+import LessonImportDialog from "./LessonImportDialog";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "No se pudo completar la acción.";
@@ -12,7 +13,6 @@ export default function CatalogPanelPage() {
   const whoami = trpc.onlineCourses.whoami.useQuery(undefined, { retry: false });
   const overview = trpc.onlineCourses.catalogOverview.useQuery(undefined, { enabled: whoami.data?.role === "platform_admin" });
   const createModule = trpc.onlineCourses.createModule.useMutation();
-  const createLesson = trpc.onlineCourses.createLesson.useMutation();
   const [moduleName, setModuleName] = useState("");
   const [fieldId, setFieldId] = useState<number | null>(null);
   const [moduleId, setModuleId] = useState<number | null>(null);
@@ -110,23 +110,7 @@ export default function CatalogPanelPage() {
           </div>
         </dialog>
       )}
-      {moduleId !== null && (
-        <dialog open className="fixed inset-0 z-20 m-auto w-full max-w-md rounded-xl border bg-white p-5">
-          <h3 className="mb-2 font-semibold">Cargar capacitación</h3>
-          <p className="mb-3 text-sm text-slate-500">Sube el archivo .json de esta capacitación.</p>
-          <input type="file" accept=".json,application/json" onChange={async event => {
-            const file = event.target.files?.[0];
-            if (!file || moduleId === null) return;
-            try {
-              const parsed = JSON.parse(await file.text());
-              await createLesson.mutateAsync({ moduleId, file: parsed });
-              setModuleId(null);
-              await reload("Capacitación cargada");
-            } catch (error) { setMessage(errorText(error)); }
-          }} />
-          <button className="mt-3 rounded-md border px-3 py-2 text-sm" onClick={() => setModuleId(null)}>Cerrar</button>
-        </dialog>
-      )}
+      {moduleId !== null && <LessonImportDialog moduleId={moduleId} onClose={() => setModuleId(null)} onImported={reload} />}
     </Shell>
   );
 }

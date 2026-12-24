@@ -14,13 +14,14 @@ describe('annual core manifest and preservation',()=> {
     const names=Array.from(schema.matchAll(/mysqlTable\(\s*["']([^"']+)["']/g)).map(m=>m[1]).filter(t=>!t.startsWith('annual'));
     const teamTables=['companyTeamModuleAccess','companyTeamProcessAccess','companyTeamAccessAudit'];
     const reportTables=['operationalReports','operationalReportEvents','operationalReportFiles'];
-    const additionalTables=['operationalFindingTasks','courseLessonReadingProgress',...reportTables];
+    const interactiveTables=['courseInteractiveProgress','courseEvaluationAttempts','courseInteractiveAssets','courseInteractiveCertificateSnapshots'];
+    const additionalTables=['operationalFindingTasks','courseLessonReadingProgress',...reportTables,...interactiveTables];
     expect(names.filter(name=>!teamTables.includes(name) && !additionalTables.includes(name))).toHaveLength(125);
     expect(ANNUAL_TABLE_MANIFEST).toHaveLength(125+additionalTables.length+teamTables.length);
     expect(new Set(ANNUAL_TABLE_MANIFEST.map(t=>t.table)).size).toBe(names.length);
     expect(new Set(ANNUAL_TABLE_MANIFEST.map(t=>t.table))).toEqual(new Set(names));
     expect(BUSINESS_TABLE_NAMES.every(t=>ANNUAL_TABLE_MANIFEST.find(m=>m.table===t)?.ownership)).toBe(true);
-    for(const table of [...teamTables,...reportTables]){
+    for(const table of [...teamTables,...reportTables,...interactiveTables]){
       expect(ANNUAL_TABLE_MANIFEST.find(m=>m.table===table)?.policy).toBe('shared');
       expect(BUSINESS_TABLE_NAMES).not.toContain(table);
       expect(()=>namespaceTable(10,table)).toThrow();

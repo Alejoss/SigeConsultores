@@ -1,5 +1,9 @@
 /** Online courses: content shape, grading, and public host. */
 
+import { validateInteractiveLessonFile } from './interactiveCourses';
+import type { AnyLessonContent } from './interactiveCourses';
+export type { AnyLessonContent, InteractiveLessonContent } from './interactiveCourses';
+
 export const COURSE_COOKIE = "course_sid";
 export const COURSE_SESSION_HOURS = 12;
 export const PASS_RATIO = 0.8;
@@ -26,8 +30,9 @@ export type PublicQuestion = { q: string; orden: LessonOption[] };
 
 export type ParsedLessonFile = {
   title: string;
-  content: LessonContent;
+  content: AnyLessonContent;
   questions: LessonQuestion[];
+  warnings?: string[];
 };
 
 export function isCourseHostname(hostname: string, configured: string[] = DEFAULT_COURSE_HOSTS): boolean {
@@ -65,19 +70,22 @@ export function courseEntryUrl(
   return `${COURSE_PUBLIC_ORIGIN}${suffix}`;
 }
 
-export function gradeAnswers(questions: LessonQuestion[], answers: string[]) {
+export function gradeAnswers(questions: LessonQuestion[], answers: string[], minimumCorrect?: number) {
   if (!Array.isArray(answers) || answers.length !== questions.length) {
     throw new Error("Solicitud no válida.");
   }
   const total = questions.length;
   if (!total) throw new Error("La capacitación no tiene preguntas.");
+  if (minimumCorrect !== undefined && (!Number.isInteger(minimumCorrect) || minimumCorrect < 1 || minimumCorrect > total)) {
+    throw new Error('evaluacion.aprueba: umbral de aprobación no válido.');
+  }
   const correct = questions.filter((question, index) => answers[index] === question.correct).length;
   const scoreTenths = Math.round((correct / total) * 100);
   return {
     correct,
     total,
     scoreTenths,
-    passed: correct / total >= PASS_RATIO,
+    passed: minimumCorrect === undefined ? correct / total >= PASS_RATIO : correct >= minimumCorrect,
   };
 }
 
@@ -93,6 +101,10 @@ export function validateLessonFile(input: unknown): ParsedLessonFile {
     throw new Error("El archivo no tiene el formato esperado.");
   }
   const data = input as Record<string, unknown>;
+  if (Object.hasOwn(data, 'schemaVersion')) {
+    if (data.schemaVersion === '2.0') return validateInteractiveLessonFile(input);
+    throw new Error('schemaVersion: versión explícita no soportada; use "2.0" o el formato v1 sin versión.');
+  }
   if (typeof data.title !== "string" || !data.title.trim()) {
     throw new Error('Falta el campo "title" en el archivo.');
   }

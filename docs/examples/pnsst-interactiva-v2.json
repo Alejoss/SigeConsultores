@@ -1,0 +1,1017 @@
+{
+  "schemaVersion": "2.0",
+  "id": "pnsst-2025-2030",
+  "titulo": "Política Nacional de Seguridad y Salud en el Trabajo 2025–2030",
+  "idioma": "es",
+  "duracionMin": 15,
+  "objetivo": "Al terminar, podrás explicar qué es la política, reconocer peligros y decidir cómo actuar y reportarlos.",
+  "modulos": [
+    {
+      "id": "m1",
+      "nombre": "Qué es"
+    },
+    {
+      "id": "m2",
+      "nombre": "Mis derechos"
+    },
+    {
+      "id": "m3",
+      "nombre": "Peligros"
+    },
+    {
+      "id": "m4",
+      "nombre": "Actúo"
+    },
+    {
+      "id": "m5",
+      "nombre": "Mi parte"
+    }
+  ],
+  "pantallas": [
+    {
+      "id": "p01",
+      "modulo": "m1",
+      "titulo": "La idea central",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "destacado",
+          "estilo": "central",
+          "texto": "La política es el plan del país para que *nadie se lastime ni se enferme por trabajar*."
+        },
+        {
+          "tipo": "texto",
+          "estilo": "suave",
+          "texto": "Toca cada pregunta:"
+        },
+        {
+          "tipo": "tarjetas_reveladas",
+          "tarjetas": [
+            {
+              "icono": "🏛️",
+              "titulo": "¿Quién la hace?",
+              "detalle": "Los Ministerios del Trabajo y de Salud Pública.",
+              "tono": "teal"
+            },
+            {
+              "icono": "🛡️",
+              "titulo": "¿Para qué?",
+              "detalle": "Para prevenir: actuar antes de que alguien se lastime o se enferme.",
+              "tono": "grn"
+            },
+            {
+              "icono": "📅",
+              "titulo": "¿Hasta cuándo?",
+              "detalle": "Rige de 2025 a 2030.",
+              "tono": "ora"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p02",
+      "modulo": "m1",
+      "titulo": "¿A quién protege?",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Toca a cada persona. ¿La política la incluye?"
+        },
+        {
+          "tipo": "tarjetas_reveladas",
+          "tarjetas": [
+            {
+              "icono": "👷",
+              "titulo": "Operario con contrato, afiliado al IESS",
+              "detalle": "✓ Sí, está incluido.",
+              "tono": "teal"
+            },
+            {
+              "icono": "🛒",
+              "titulo": "Vendedora por cuenta propia, sin IESS",
+              "detalle": "✓ Sí, está incluida. La política protege también a quien no está afiliado.",
+              "tono": "ora"
+            },
+            {
+              "icono": "🧑‍🌾",
+              "titulo": "Jornalero informal",
+              "detalle": "✓ Sí, está incluido.",
+              "tono": "grn"
+            },
+            {
+              "icono": "💼",
+              "titulo": "Administrativa de una empresa",
+              "detalle": "✓ Sí, está incluida.",
+              "tono": "blu"
+            }
+          ],
+          "alCompletar": {
+            "tipo": "destacado",
+            "estilo": "callout",
+            "texto": "Afiliados o no, empleados o por cuenta propia: **todos** están incluidos."
+          }
+        }
+      ]
+    },
+    {
+      "id": "p03",
+      "modulo": "m1",
+      "titulo": "¿Por qué hace falta?",
+      "completa": "siempre",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Accidentes de trabajo registrados por el IESS. Toca una barra."
+        },
+        {
+          "tipo": "grafico_barras",
+          "titulo": "Accidentes de trabajo registrados por el IESS",
+          "baseCero": true,
+          "datos": [
+            {
+              "etiqueta": "2020",
+              "valor": 10275,
+              "detalle": "10.275 accidentes"
+            },
+            {
+              "etiqueta": "2021",
+              "valor": 11703,
+              "detalle": "11.703 accidentes"
+            },
+            {
+              "etiqueta": "2022",
+              "valor": 14525,
+              "detalle": "14.525 accidentes"
+            },
+            {
+              "etiqueta": "2023",
+              "valor": 15011,
+              "detalle": "15.011 accidentes"
+            },
+            {
+              "etiqueta": "2024",
+              "valor": 16392,
+              "detalle": "16.392 accidentes: el año con más registros"
+            }
+          ]
+        },
+        {
+          "tipo": "texto",
+          "estilo": "suave",
+          "texto": "Además, entre trabajadores de agricultura encuestados, **más de 6 de cada 10** tenían estrés intenso y **casi 6 de cada 10**, dolor de espalda."
+        }
+      ]
+    },
+    {
+      "id": "p04",
+      "modulo": "m1",
+      "titulo": "Tres caminos para lograrlo",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "La política trabaja en tres frentes. Toca cada uno."
+        },
+        {
+          "tipo": "tarjetas_reveladas",
+          "tarjetas": [
+            {
+              "icono": "📋",
+              "titulo": "Reglas y control",
+              "detalle": "El Estado pone normas, inspecciona y sanciona a quien no cumple.",
+              "tono": "teal"
+            },
+            {
+              "icono": "🏭",
+              "titulo": "Lugares seguros y saludables",
+              "detalle": "Las empresas previenen accidentes y enfermedades, y cuidan la salud mental.",
+              "tono": "grn"
+            },
+            {
+              "icono": "🎓",
+              "titulo": "Formación y participación",
+              "detalle": "Todos aprenden sobre seguridad y salud, y pueden opinar.",
+              "tono": "ora"
+            }
+          ],
+          "alCompletar": {
+            "tipo": "destacado",
+            "estilo": "callout",
+            "texto": "Todo se guía por cuatro principios: **prevenir, incluir a todos, salud para todos y participar**."
+          }
+        }
+      ]
+    },
+    {
+      "id": "p05",
+      "modulo": "m1",
+      "titulo": "Comprueba lo que entendiste",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "preguntas_inmediatas",
+          "modo": "lista",
+          "secuencial": false,
+          "items": [
+            {
+              "enunciado": "¿Cuál frase explica mejor qué es la política?",
+              "opciones": [
+                "Es un reglamento solo para empresas grandes.",
+                "Es el plan del país para que nadie se lastime ni se enferme por trabajar.",
+                "Es un seguro que paga indemnizaciones.",
+                "Es una norma solo para afiliados al IESS."
+              ],
+              "correcta": 1,
+              "explicacion": "Es un plan para prevenir, y es para todos.",
+              "pista": "Piensa en la idea central de la primera pantalla."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p06",
+      "modulo": "m2",
+      "titulo": "Tus derechos en el trabajo",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "suave",
+          "texto": "Están en la Constitución y en el Código del Trabajo. Toca cada uno."
+        },
+        {
+          "tipo": "tarjetas_reveladas",
+          "tarjetas": [
+            {
+              "icono": "ℹ️",
+              "titulo": "Estar informado",
+              "detalle": "Te deben explicar los riesgos de tu trabajo y cómo protegerte.",
+              "tono": "teal"
+            },
+            {
+              "icono": "🔎",
+              "titulo": "Pedir una inspección",
+              "detalle": "Si crees que tu lugar de trabajo es inseguro.",
+              "tono": "ora"
+            },
+            {
+              "icono": "❤️",
+              "titulo": "Acceder a salud",
+              "detalle": "Atención para cuidar tu cuerpo y tu mente.",
+              "tono": "grn"
+            },
+            {
+              "icono": "✋",
+              "titulo": "Detener la tarea",
+              "detalle": "Si hay peligro inminente, puedes interrumpir tu trabajo.",
+              "tono": "red"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p07",
+      "modulo": "m2",
+      "titulo": "Peligro inminente: ¿detengo o aviso?",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "**Peligro inminente** es el que puede causar daño grave *ahora mismo*."
+        },
+        {
+          "tipo": "preguntas_inmediatas",
+          "modo": "botones",
+          "secuencial": false,
+          "items": [
+            {
+              "enunciado": "Chispas y olor a quemado en el tablero eléctrico.",
+              "opciones": [
+                "Detener la tarea",
+                "Avisar"
+              ],
+              "correcta": 0,
+              "explicacion": "Puede causar una descarga o un incendio ahora."
+            },
+            {
+              "enunciado": "Un letrero de seguridad está despintado.",
+              "opciones": [
+                "Detener la tarea",
+                "Avisar"
+              ],
+              "correcta": 1,
+              "explicacion": "Es un problema, pero no es urgente. Avisa al responsable de SST."
+            },
+            {
+              "enunciado": "Un andamio se tambalea con personas encima.",
+              "opciones": [
+                "Detener la tarea",
+                "Avisar"
+              ],
+              "correcta": 0,
+              "explicacion": "Pueden caer en cualquier momento."
+            },
+            {
+              "enunciado": "Una silla tiene un tornillo flojo.",
+              "opciones": [
+                "Detener la tarea",
+                "Avisar"
+              ],
+              "correcta": 1,
+              "explicacion": "No la uses y avisa. No hay daño grave inmediato."
+            }
+          ]
+        },
+        {
+          "tipo": "destacado",
+          "estilo": "alerta",
+          "texto": "Peligro inminente: detén la tarea, aléjate y avisa al responsable de SST."
+        }
+      ]
+    },
+    {
+      "id": "p08",
+      "modulo": "m3",
+      "titulo": "Peligro o riesgo",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "**Peligro**: lo que puede causar daño.\n\n**Riesgo**: la posibilidad de que ese daño ocurra."
+        },
+        {
+          "tipo": "preguntas_inmediatas",
+          "modo": "botones",
+          "secuencial": false,
+          "items": [
+            {
+              "enunciado": "Un piso mojado",
+              "opciones": [
+                "Peligro",
+                "Riesgo"
+              ],
+              "correcta": 0,
+              "explicacion": "Es algo que puede causar daño."
+            },
+            {
+              "enunciado": "Resbalar y fracturarte la cadera",
+              "opciones": [
+                "Peligro",
+                "Riesgo"
+              ],
+              "correcta": 1,
+              "explicacion": "Es el daño que podría ocurrir."
+            },
+            {
+              "enunciado": "Un cable pelado",
+              "opciones": [
+                "Peligro",
+                "Riesgo"
+              ],
+              "correcta": 0,
+              "explicacion": "Es la fuente que puede causar daño."
+            },
+            {
+              "enunciado": "Recibir una descarga eléctrica",
+              "opciones": [
+                "Peligro",
+                "Riesgo"
+              ],
+              "correcta": 1,
+              "explicacion": "Es el daño posible."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p09",
+      "modulo": "m3",
+      "titulo": "Encuentra los peligros",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Esta bodega tiene **5 peligros**. Tócalos."
+        },
+        {
+          "tipo": "escena_interactiva",
+          "imagen": "asset:bodega.svg",
+          "descripcionAccesible": "Bodega con cinco peligros: charco de aceite en el piso, cable pelado con chispa en el tablero, cajas inestables en una repisa alta, salida de emergencia bloqueada y herramientas en el pasillo.",
+          "puntos": [
+            {
+              "id": "h1",
+              "nombre": "Charco de aceite",
+              "explicacion": "Puedes resbalar y caerte.",
+              "zona": {
+                "x": 21.5,
+                "y": 78.333333,
+                "ancho": 27.0,
+                "alto": 16.666667
+              },
+              "pista": "Mira el piso."
+            },
+            {
+              "id": "h2",
+              "nombre": "Cable pelado con chispa",
+              "explicacion": "Riesgo de descarga eléctrica o incendio.",
+              "zona": {
+                "x": 42.5,
+                "y": 40.0,
+                "ancho": 15.5,
+                "alto": 29.166667
+              },
+              "pista": "Mira el tablero de la pared."
+            },
+            {
+              "id": "h3",
+              "nombre": "Cajas inestables en lo alto",
+              "explicacion": "Pueden caer sobre alguien.",
+              "zona": {
+                "x": 4.0,
+                "y": 2.5,
+                "ancho": 25.0,
+                "alto": 28.333333
+              },
+              "pista": "Mira la repisa de la izquierda, arriba."
+            },
+            {
+              "id": "h4",
+              "nombre": "Salida de emergencia bloqueada",
+              "explicacion": "En una emergencia no podrías salir.",
+              "zona": {
+                "x": 79.0,
+                "y": 20.0,
+                "ancho": 19.0,
+                "alto": 52.5
+              },
+              "pista": "Mira la puerta de salida."
+            },
+            {
+              "id": "h5",
+              "nombre": "Herramientas en el pasillo",
+              "explicacion": "Puedes tropezar.",
+              "zona": {
+                "x": 56.5,
+                "y": 77.5,
+                "ancho": 17.5,
+                "alto": 16.666667
+              },
+              "pista": "Mira el pasillo, cerca del trabajador."
+            }
+          ],
+          "textoFinal": "Un peligro existe aunque nadie se haya lastimado todavía."
+        }
+      ]
+    },
+    {
+      "id": "p10",
+      "modulo": "m3",
+      "titulo": "La escalera de controles",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Para reducir un riesgo hay medidas más seguras y menos seguras."
+        },
+        {
+          "tipo": "ordenar_secuencia",
+          "estilo": "escalera",
+          "etiquetas": {
+            "arriba": "Más segura",
+            "abajo": "Menos segura"
+          },
+          "items": [
+            {
+              "titulo": "Eliminar el peligro",
+              "detalle": "Quitar la causa."
+            },
+            {
+              "titulo": "Sustituir",
+              "detalle": "Cambiarlo por algo menos peligroso."
+            },
+            {
+              "titulo": "Aislar o rediseñar",
+              "detalle": "Cubiertas, ventilación, máquinas automáticas."
+            },
+            {
+              "titulo": "Organizar el trabajo",
+              "detalle": "Procedimientos, señales, turnos y capacitación."
+            },
+            {
+              "titulo": "Equipo de protección (EPP)",
+              "detalle": "Casco, guantes, mascarilla."
+            }
+          ],
+          "pistas": [
+            "¿Qué medida quita el problema por completo?",
+            "¿Qué es mejor: cambiarlo por algo menos peligroso o aislarlo?",
+            "¿Qué va antes: cubrir la fuente del peligro o dar instrucciones a las personas?",
+            "¿Qué va antes: cambiar cómo se trabaja o proteger a la persona?",
+            "Queda la medida que protege a la persona, pero no quita el peligro."
+          ],
+          "mensajeFinal": "Primero se elimina el peligro. El equipo de protección es el **último recurso**."
+        }
+      ]
+    },
+    {
+      "id": "p11",
+      "modulo": "m4",
+      "titulo": "Reporta: ¿qué es cada caso?",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Se reporta todo. Un **incidente** es un casi accidente: pudo causar daño, pero no lo causó."
+        },
+        {
+          "tipo": "preguntas_inmediatas",
+          "modo": "botones",
+          "secuencial": false,
+          "items": [
+            {
+              "enunciado": "Te cortas la mano con una lámina.",
+              "opciones": [
+                "Accidente",
+                "Incidente",
+                "Peligro"
+              ],
+              "correcta": 0,
+              "explicacion": "Hubo una lesión."
+            },
+            {
+              "enunciado": "Una caja cae a tu lado y nadie se lastima.",
+              "opciones": [
+                "Accidente",
+                "Incidente",
+                "Peligro"
+              ],
+              "correcta": 1,
+              "explicacion": "Nadie se lastimó, pero pudo pasar: es un casi accidente."
+            },
+            {
+              "enunciado": "Notas un cable pelado en el pasillo.",
+              "opciones": [
+                "Accidente",
+                "Incidente",
+                "Peligro"
+              ],
+              "correcta": 2,
+              "explicacion": "Es una condición insegura que puede causar daño."
+            }
+          ]
+        },
+        {
+          "tipo": "texto",
+          "estilo": "suave",
+          "texto": "Qué pasa después:"
+        },
+        {
+          "tipo": "flujo",
+          "pasos": [
+            "Avisas",
+            "Se investiga la causa",
+            "Se corrige",
+            "Se verifica"
+          ]
+        },
+        {
+          "tipo": "destacado",
+          "estilo": "callout",
+          "texto": "Se buscan **causas**, no culpables."
+        }
+      ]
+    },
+    {
+      "id": "p12",
+      "modulo": "m4",
+      "titulo": "El semáforo de decisión",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Ante un peligro, decide según su urgencia. Toca cada luz."
+        },
+        {
+          "tipo": "tarjetas_reveladas",
+          "tarjetas": [
+            {
+              "icono": "🔴",
+              "titulo": "ROJO · Peligro inminente",
+              "detalle": "Detén la tarea, aléjate y avisa de inmediato al responsable de SST.",
+              "tono": "red"
+            },
+            {
+              "icono": "🟡",
+              "titulo": "AMARILLO · Peligro sin urgencia",
+              "detalle": "Señaliza la zona si puedes hacerlo con seguridad y avisa al responsable de SST.",
+              "tono": "yel"
+            },
+            {
+              "icono": "🟢",
+              "titulo": "VERDE · Todo en orden",
+              "detalle": "Sigue el procedimiento y usa tu equipo de protección.",
+              "tono": "grn"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p13",
+      "modulo": "m4",
+      "titulo": "Practica con el semáforo",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "¿Qué color es cada situación?"
+        },
+        {
+          "tipo": "preguntas_inmediatas",
+          "modo": "botones",
+          "secuencial": false,
+          "items": [
+            {
+              "enunciado": "Huele a gas en el cuarto de máquinas.",
+              "opciones": [
+                "Rojo",
+                "Amarillo",
+                "Verde"
+              ],
+              "correcta": 0,
+              "explicacion": "Puede explotar o intoxicar ahora. Sal y avisa."
+            },
+            {
+              "enunciado": "Hay un charco en el pasillo, pero nadie está cerca.",
+              "opciones": [
+                "Rojo",
+                "Amarillo",
+                "Verde"
+              ],
+              "correcta": 1,
+              "explicacion": "Señalízalo si es seguro y avisa al responsable de SST."
+            },
+            {
+              "enunciado": "Tienes casco y guantes puestos y sigues el procedimiento.",
+              "opciones": [
+                "Rojo",
+                "Amarillo",
+                "Verde"
+              ],
+              "correcta": 2,
+              "explicacion": "Estás trabajando como debes."
+            },
+            {
+              "enunciado": "Un cable pelado junto a una máquina que está funcionando.",
+              "opciones": [
+                "Rojo",
+                "Amarillo",
+                "Verde"
+              ],
+              "correcta": 0,
+              "explicacion": "Puede dar una descarga ahora mismo. No intentes repararlo."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p14",
+      "modulo": "m4",
+      "titulo": "Tu salud también cuenta",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Estas situaciones **no son normales**. Toca cada una."
+        },
+        {
+          "tipo": "tarjetas_reveladas",
+          "tarjetas": [
+            {
+              "icono": "😮‍💨",
+              "titulo": "Agotamiento y angustia constantes",
+              "detalle": "El estrés por sobrecarga o mal trato es un riesgo del trabajo. Habla con el responsable de SST y busca atención de salud.",
+              "tono": "ora"
+            },
+            {
+              "icono": "🚫",
+              "titulo": "Insultos, humillaciones o amenazas",
+              "detalle": "Es violencia o acoso laboral. Nadie debe callarlo por miedo: avísalo por los canales de tu empresa.",
+              "tono": "red"
+            },
+            {
+              "icono": "🦴",
+              "titulo": "Dolor de espalda que se repite",
+              "detalle": "Puede venir de tu trabajo. Avísalo para que se atienda a tiempo.",
+              "tono": "teal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p15",
+      "modulo": "m4",
+      "titulo": "Caso: el turno de Carlos",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Carlos trabaja en la bodega. Al empezar el turno ve **aceite derramado** en el pasillo principal. No hay nadie cerca."
+        },
+        {
+          "tipo": "preguntas_inmediatas",
+          "modo": "lista",
+          "secuencial": true,
+          "items": [
+            {
+              "enunciado": "1. ¿Qué hace Carlos?",
+              "opciones": [
+                "Sigue trabajando; alguien lo limpiará.",
+                "Señaliza el aceite si es seguro, evita pasar y avisa al responsable de SST.",
+                "Lo limpia en silencio sin decir nada."
+              ],
+              "correcta": 1,
+              "explicacion": "Es amarillo: peligro sin urgencia. Señalizar y avisar evita una caída."
+            },
+            {
+              "enunciado": "2. Esa mañana una caja casi le cae encima. Nadie se lastimó. ¿Qué hace?",
+              "opciones": [
+                "Nada, porque no hubo accidente.",
+                "Lo reporta: es un incidente.",
+                "Lo comenta solo con un compañero."
+              ],
+              "correcta": 1,
+              "explicacion": "Un casi accidente avisa que algo falla."
+            },
+            {
+              "enunciado": "3. La empresa debe actuar. ¿Qué es lo MÁS seguro?",
+              "opciones": [
+                "Poner un letrero.",
+                "Dar botas antideslizantes a todos.",
+                "Eliminar la causa del derrame y asegurar bien las cajas."
+              ],
+              "correcta": 2,
+              "explicacion": "Eliminar el peligro es lo más alto de la escalera."
+            }
+          ]
+        },
+        {
+          "tipo": "destacado",
+          "estilo": "callout",
+          "texto": "Después se investiga la causa —no se busca culpables— y se verifica que el problema quedó resuelto."
+        }
+      ]
+    },
+    {
+      "id": "p16",
+      "modulo": "m5",
+      "titulo": "Cada quien tiene su parte",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "¿Quién hace qué?"
+        },
+        {
+          "tipo": "preguntas_inmediatas",
+          "modo": "botones",
+          "secuencial": false,
+          "items": [
+            {
+              "enunciado": "Inspecciona y sanciona a quien no cumple.",
+              "opciones": [
+                "Estado",
+                "Empresa",
+                "Yo"
+              ],
+              "correcta": 0,
+              "explicacion": "Los Ministerios del Trabajo y de Salud controlan."
+            },
+            {
+              "enunciado": "Entrega equipos y capacita.",
+              "opciones": [
+                "Estado",
+                "Empresa",
+                "Yo"
+              ],
+              "correcta": 1,
+              "explicacion": "La empresa controla los riesgos de su lugar de trabajo."
+            },
+            {
+              "enunciado": "Avisa los peligros que ve y propone mejoras.",
+              "opciones": [
+                "Estado",
+                "Empresa",
+                "Yo"
+              ],
+              "correcta": 2,
+              "explicacion": "Tu voz cuenta: avisar y proponer también es prevenir."
+            },
+            {
+              "enunciado": "No traslada su responsabilidad de controlar los riesgos al trabajador.",
+              "opciones": [
+                "Estado",
+                "Empresa",
+                "Yo"
+              ],
+              "correcta": 1,
+              "explicacion": "Controlar los riesgos es responsabilidad de la empresa."
+            }
+          ]
+        },
+        {
+          "tipo": "texto",
+          "estilo": "suave",
+          "texto": "Donde existan, los **organismos paritarios** reúnen a representantes de trabajadores y de la empresa, en igual número."
+        }
+      ]
+    },
+    {
+      "id": "p17",
+      "modulo": "m5",
+      "titulo": "La meta del país",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Bajar los accidentes **casi 39 %** hasta 2030."
+        },
+        {
+          "tipo": "barras_meta",
+          "boton": "Ver la meta",
+          "grupos": [
+            {
+              "titulo": "Accidentes por cada 100.000 afiliados activos al IESS",
+              "barras": [
+                {
+                  "etiqueta": "2024: 515,42",
+                  "valor": 515.42,
+                  "max": 515.42,
+                  "color": "navy"
+                },
+                {
+                  "etiqueta": "Meta 2030: 315,82",
+                  "valor": 315.82,
+                  "max": 515.42,
+                  "color": "verde"
+                }
+              ]
+            },
+            {
+              "titulo": "Empresas con responsable de SST",
+              "barras": [
+                {
+                  "etiqueta": "2024: 6,60 %",
+                  "valor": 6.6,
+                  "max": 34.15,
+                  "color": "blu"
+                },
+                {
+                  "etiqueta": "Meta 2030: 34,15 %",
+                  "valor": 34.15,
+                  "max": 34.15,
+                  "color": "verde"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "tipo": "texto",
+          "estilo": "suave",
+          "texto": "Cada año se revisan los avances y se publican los resultados."
+        }
+      ]
+    },
+    {
+      "id": "p18",
+      "modulo": "m5",
+      "titulo": "Lo que me llevo",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "destacado",
+          "estilo": "central",
+          "texto": "La política es el plan del país para que *nadie se lastime ni se enferme por trabajar*. Me protege, tengo derechos y tengo un papel."
+        },
+        {
+          "tipo": "texto",
+          "estilo": "suave",
+          "texto": "Cuatro verbos para tu puesto. Tócalos:"
+        },
+        {
+          "tipo": "tarjetas_reveladas",
+          "tarjetas": [
+            {
+              "icono": "👀",
+              "titulo": "Mira",
+              "detalle": "Identifica los peligros de tu tarea.",
+              "tono": "teal"
+            },
+            {
+              "icono": "🚦",
+              "titulo": "Decide",
+              "detalle": "Usa el semáforo: rojo, amarillo o verde.",
+              "tono": "yel"
+            },
+            {
+              "icono": "📣",
+              "titulo": "Avisa",
+              "detalle": "Informa al responsable de SST.",
+              "tono": "red"
+            },
+            {
+              "icono": "🤝",
+              "titulo": "Participa",
+              "detalle": "Propón mejoras y cuida tu salud.",
+              "tono": "grn"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "evaluacion": {
+    "aprueba": 4,
+    "preguntas": [
+      {
+        "enunciado": "Una compañera trabaja sin estar afiliada al IESS. ¿La política la incluye?",
+        "opciones": [
+          "No, solo protege a trabajadores afiliados.",
+          "Solo a partir de 2030.",
+          "Sí, protege a afiliados y no afiliados.",
+          "Solo si trabaja en el sector público."
+        ],
+        "correcta": 2
+      },
+      {
+        "enunciado": "Una máquina suelta chispas y huele a quemado. ¿Qué haces?",
+        "opciones": [
+          "Detener la tarea y avisar al responsable de SST.",
+          "Seguir trabajando y avisar al final del turno.",
+          "Esperar a que pase el supervisor.",
+          "Intentar repararla por tu cuenta."
+        ],
+        "correcta": 0
+      },
+      {
+        "enunciado": "El piso de la bodega se moja siempre por una gotera. ¿Qué medida es más segura?",
+        "opciones": [
+          "Poner un letrero de piso mojado.",
+          "Entregar botas antideslizantes.",
+          "Capacitar sobre cómo caminar.",
+          "Reparar la gotera."
+        ],
+        "correcta": 3
+      },
+      {
+        "enunciado": "Una caja cayó a tu lado y nadie se lastimó. ¿Qué haces?",
+        "opciones": [
+          "Nada, porque no hubo accidente.",
+          "Avisar al responsable de SST para que se investigue la causa.",
+          "Esperar a ver si se repite.",
+          "Comentarlo solo con tus compañeros."
+        ],
+        "correcta": 1
+      },
+      {
+        "enunciado": "Un jefe grita e insulta con frecuencia a un compañero. Según la política:",
+        "opciones": [
+          "Es parte normal del trabajo.",
+          "Conviene callar para evitar problemas.",
+          "La violencia y el acoso se previenen y se avisa por los canales de la empresa.",
+          "Solo le corresponde resolverlo a la autoridad nacional."
+        ],
+        "correcta": 2
+      }
+    ]
+  },
+  "certificado": {
+    "firmas": [
+      "Responsable de Seguridad y Salud en el Trabajo",
+      "Representante legal"
+    ]
+  },
+  "nota": "Ejemplo basado en el contenido aportado por el usuario. Antes de usarlo en una capacitación real, valida las cifras, las fuentes y el texto legal con el responsable competente."
+}

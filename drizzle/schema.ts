@@ -3375,3 +3375,57 @@ export const operationalReportFiles = mysqlTable("operationalReportFiles", {
   kind: mysqlEnum("kind", ["request", "evidence"]).notNull(),
   createdAt: timestamp("createdAt", { fsp: 3 }).default(sql`CURRENT_TIMESTAMP(3)`).notNull(),
 }, t => [index("operational_report_file_history").on(t.reportId, t.createdAt)]);
+
+/** JSON v2: independent, versioned state. Never backfill or rewrite v1 records. */
+export const courseInteractiveProgress = mysqlTable("courseInteractiveProgress", {
+  workerId: int("workerId").notNull(),
+  lessonId: int("lessonId").notNull(),
+  contentVersion: varchar("contentVersion", { length: 64 }).notNull(),
+  companyId: int("companyId").notNull(),
+  progressJson: longtext("progressJson").notNull(),
+  startedAt: timestamp("startedAt", { fsp: 3 }).notNull().default(sql`CURRENT_TIMESTAMP(3)`),
+  updatedAt: timestamp("updatedAt", { fsp: 3 }).notNull().default(sql`CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)`),
+}, table => ({ pk: primaryKey({ columns: [table.workerId, table.lessonId, table.contentVersion] }), company: index("course_interactive_progress_company").on(table.companyId) }));
+
+/** Append-only event for each accepted evaluation; requestId deduplicates network retries. */
+export const courseEvaluationAttempts = mysqlTable("courseEvaluationAttempts", {
+  id: int("id").autoincrement().primaryKey(),
+  workerId: int("workerId").notNull(),
+  companyId: int("companyId").notNull(),
+  lessonId: int("lessonId").notNull(),
+  contentVersion: varchar("contentVersion", { length: 64 }).notNull(),
+  requestId: varchar("requestId", { length: 36 }),
+  attemptNumber: int("attemptNumber").notNull(),
+  startedAt: timestamp("startedAt", { fsp: 3 }).notNull(),
+  finishedAt: timestamp("finishedAt", { fsp: 3 }).notNull(),
+  completedScreens: int("completedScreens").notNull(),
+  answersJson: longtext("answersJson").notNull(),
+  correctCount: int("correctCount").notNull(),
+  questionCount: int("questionCount").notNull(),
+  scoreTenths: int("scoreTenths").notNull(),
+  passed: boolean("passed").notNull(),
+  responseJson: longtext("responseJson").notNull(),
+}, table => ({ retry: unique("course_evaluation_attempt_retry").on(table.workerId, table.lessonId, table.requestId), ordinal: unique("course_evaluation_attempt_ordinal").on(table.workerId, table.lessonId, table.attemptNumber), company: index("course_evaluation_attempt_company").on(table.companyId) }));
+
+export const courseInteractiveAssets = mysqlTable("courseInteractiveAssets", {
+  id: int("id").autoincrement().primaryKey(),
+  moduleId: int("moduleId").notNull(),
+  ownerScope: varchar("ownerScope", { length: 48 }).notNull(),
+  name: varchar("name", { length: 100 }).notNull(),
+  storageKey: varchar("storageKey", { length: 500 }).notNull(),
+  contentType: varchar("contentType", { length: 32 }).notNull(),
+  sizeBytes: int("sizeBytes").notNull(),
+  createdByAccountId: int("createdByAccountId").notNull(),
+  createdAt: timestamp("createdAt", { fsp: 3 }).notNull().default(sql`CURRENT_TIMESTAMP(3)`),
+}, table => ({ nameUnique: unique("course_interactive_asset_name").on(table.moduleId, table.ownerScope, table.name) }));
+
+/** Only certificates newly issued for v2/mixed content receive snapshots. */
+export const courseInteractiveCertificateSnapshots = mysqlTable("courseInteractiveCertificateSnapshots", {
+  workerId: int("workerId").notNull(),
+  kind: mysqlEnum("kind", ["capacitacion", "modulo", "campo"]).notNull(),
+  targetId: int("targetId").notNull(),
+  companyId: int("companyId").notNull(),
+  code: varchar("code", { length: 32 }).notNull(),
+  snapshotJson: longtext("snapshotJson").notNull(),
+  issuedAt: timestamp("issuedAt", { fsp: 3 }).notNull(),
+}, table => ({ pk: primaryKey({ columns: [table.workerId, table.kind, table.targetId] }), codeUnique: unique("course_interactive_certificate_code").on(table.code) }));
