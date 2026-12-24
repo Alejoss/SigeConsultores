@@ -43,6 +43,7 @@ export const ANNUAL_TABLE_MANIFEST: readonly AnnualTableManifest[] = [
     'aiQueryAudit','recoveryAudit','courseFields','courseModules','courseLessons',
     'courseCompanySettings','courseModuleAccess','courseWorkerOverrides','courseModuleVisits',
     'courseLessonReadingProgress','courseWorkers','courseSessions','courseResults','courseModuleCertificates','courseFieldCertificates',
+    'courseInteractiveProgress','courseEvaluationAttempts','courseInteractiveAssets','courseInteractiveCertificateSnapshots',
   ].map(t => e(t, 'shared', undefined, { note: 'Canonical identity/auth/access/control/course; never clone or reset.' })),
   ...['operationalReports','operationalReportEvents','operationalReportFiles'].map(t =>
     e(t, 'shared', undefined, { note: 'Reportes y bitácora canónicos; proyección histórica al corte anual y pendientes sin clonar ni resetear.' })),

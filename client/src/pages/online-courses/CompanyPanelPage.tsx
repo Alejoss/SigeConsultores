@@ -7,6 +7,8 @@ import { LoginForm, Shell } from "./PortalPage";
 import { CourseContentRemovalButton } from "./CourseContentRemovalButton";
 import { CourseWorkerStatusButton } from "./CourseWorkerStatusButton";
 import { ProgressAnalysisPanel } from "./ProgressAnalysisPanel";
+import LessonImportDialog from "./LessonImportDialog";
+import InteractiveActivityPanel from "./InteractiveActivityPanel";
 
 type ContentView =
   | { kind: "fields" }
@@ -62,7 +64,6 @@ export default function CompanyPanelPage() {
   const resetPassword = trpc.onlineCourses.resetWorkerPassword.useMutation();
   const createField = trpc.onlineCourses.createField.useMutation();
   const createModule = trpc.onlineCourses.createModule.useMutation();
-  const createLesson = trpc.onlineCourses.createLesson.useMutation();
   const [code, setCodeValue] = useState("");
   const [query, setQuery] = useState("");
   const [retiredQuery, setRetiredQuery] = useState("");
@@ -73,7 +74,7 @@ export default function CompanyPanelPage() {
   const [moduleName, setModuleName] = useState("");
   const [moduleId, setModuleId] = useState<number | null>(null);
   const [view, setView] = useState<ContentView>({ kind: "fields" });
-  const [personnelView, setPersonnelView] = useState<"tracking" | "analysis">("tracking");
+  const [personnelView, setPersonnelView] = useState<"tracking" | "analysis" | "interactive">("tracking");
 
   const data = overview.data;
   const fields = data?.fields || [];
@@ -262,6 +263,8 @@ export default function CompanyPanelPage() {
           workers={data?.workers || []}
           onBack={() => setPersonnelView("tracking")}
         />
+      ) : personnelView === "interactive" ? (
+        <InteractiveActivityPanel companyId={companyId} workers={[...activeWorkers, ...retiredWorkers]} lessons={modules.flatMap(moduleRow => moduleRow.lessons)} onBack={() => setPersonnelView("tracking")} />
       ) : (
         <section className="mb-8">
           <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
@@ -274,6 +277,7 @@ export default function CompanyPanelPage() {
               {personnelStatus === "active" && <>
                 <ExcelButton companyId={companyId} />
                 <button className="inline-flex items-center gap-2 rounded-md border border-emerald-200 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50" onClick={() => setPersonnelView("analysis")}><BarChart3 size={16} /> Análisis de Avance</button>
+                <button className="inline-flex min-h-11 items-center gap-2 rounded-md border border-emerald-200 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50" onClick={() => setPersonnelView("interactive")}><GraduationCap size={16} /> Actividad interactiva</button>
               </>}
             </div>
           </div>
@@ -310,21 +314,7 @@ export default function CompanyPanelPage() {
           </>}
         </dialog>
       )}
-      {moduleId !== null && (
-        <dialog open className="fixed inset-0 z-20 m-auto max-w-md rounded-xl border bg-white p-5 shadow-xl">
-          <h3 className="mb-2 font-semibold">Cargar capacitación</h3>
-          <input type="file" accept=".json,application/json" onChange={async event => {
-            const file = event.target.files?.[0];
-            if (!file || moduleId === null) return;
-            try {
-              await createLesson.mutateAsync({ companyId, moduleId, file: JSON.parse(await file.text()) });
-              setModuleId(null);
-              await reload("Capacitación cargada");
-            } catch (error) { setMessage(errorText(error)); }
-          }} />
-          <button className="mt-3 rounded border px-3 py-2 text-sm" onClick={() => setModuleId(null)}>Cerrar</button>
-        </dialog>
-      )}
+      {moduleId !== null && <LessonImportDialog moduleId={moduleId} companyId={companyId} onClose={() => setModuleId(null)} onImported={reload} />}
     </Shell>
   );
 }

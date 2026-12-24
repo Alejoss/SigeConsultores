@@ -6,6 +6,8 @@ import { buildCourseLessonPages, normalizeCourseReadingPosition, type CourseRead
 import { coursePath } from "./coursePaths";
 import { CourseNav, Shell } from "./PortalPage";
 import CourseLessonHtml from "./CourseLessonHtml";
+import InteractiveLessonReader from "./InteractiveLessonReader";
+import type { InteractiveLessonContent, InteractiveProgress } from "@shared/interactiveCourses";
 
 type LessonView = Partial<LessonContent> & {
   id: number;
@@ -15,6 +17,9 @@ type LessonView = Partial<LessonContent> & {
   result: { passed: boolean; scoreTenths: number; code: string | null } | null;
   contentVersion: string;
   readingPosition: CourseReadingPosition | null;
+  interactiveContent?: InteractiveLessonContent;
+  interactiveProgress?: InteractiveProgress | null;
+  assetUrls?: Record<string, string>;
 };
 type ModuleView = {
   module: { id: number; name: string; field: string };
@@ -56,10 +61,11 @@ function CourseModuleViewer({ data, refresh }: { data: ModuleView; refresh: () =
   const [navigating, setNavigating] = useState(false);
   useEffect(() => { writeLocal(selectionKey, String(lesson.id)); }, [selectionKey, lesson.id]);
   const [positions, setPositions] = useState<Record<string, CourseReadingPosition>>({});
+  const [interactivePositions, setInteractivePositions] = useState<Record<string, InteractiveProgress>>({});
   const lessonKey = `${lesson.id}:${lesson.contentVersion}`;
   const firstPending = lessons.findIndex((item, index) => allowed(index) && !item.result?.passed);
 
-  return <div className="min-h-screen bg-slate-50 text-slate-900">
+  return <div className={`min-h-screen bg-slate-50 text-slate-900 ${lesson.interactiveContent ? "v2-course-layout" : ""}`}>
     <div className="border-b bg-white px-4 py-3"><div className="mx-auto max-w-6xl"><CourseNav /></div></div>
     <div className="mx-auto max-w-6xl px-4 pt-4 text-sm"><a href={coursePath("/")} className="font-medium text-emerald-800 underline underline-offset-4">← Volver al portal</a></div>
     <div className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-5 md:grid-cols-[230px_minmax(0,1fr)]">
@@ -68,11 +74,11 @@ function CourseModuleViewer({ data, refresh }: { data: ModuleView; refresh: () =
         <h2 className="mt-1 font-semibold">{data.module.name}</h2>
         <p className="mb-3 mt-2 text-xs text-slate-600">{preview ? "Vista previa: no registra calificaciones ni certificados." : `${approved} de ${lessons.length} capacitaciones aprobadas`}</p>
         <ol className="space-y-1 text-sm">{lessons.map((item, index) => <li key={item.id}><button disabled={!allowed(index) || navigating} aria-current={index === active ? "step" : undefined} className={`w-full rounded-lg px-3 py-2 text-left disabled:cursor-not-allowed disabled:opacity-50 ${index === active ? "bg-emerald-800 text-white" : "hover:bg-emerald-50"}`} onClick={() => setActiveId(item.id)}>{item.number}. {item.title}<span className="block text-xs">{item.result?.passed ? "Aprobada" : !allowed(index) ? "Aprueba la anterior para continuar" : "Disponible"}</span></button></li>)}</ol>
-        <p className="mt-3 text-xs leading-relaxed text-slate-500">El recorrido de lectura es independiente de la aprobación. Necesitas 80% en la evaluación.</p>
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">El recorrido de lectura es independiente de la aprobación. {lesson.interactiveContent ? `Necesitas ${lesson.interactiveContent.evaluacion.aprueba} de ${lesson.questions.length} aciertos en esta evaluación.` : "Necesitas 80% en la evaluación."}</p>
         {firstPending >= 0 && active !== firstPending && <button disabled={navigating} className="mt-3 text-xs text-emerald-800 underline" onClick={() => setActiveId(lessons[firstPending].id)}>Ir a la pendiente</button>}
         {data.moduleCertificate && <a className="mt-3 block rounded-lg border px-3 py-2 text-center text-sm" href={coursePath(`/certificado/modulo/${data.module.id}`)}>Certificado del módulo</a>}
       </aside>
-      <LessonReader key={`${readingIdentity}:${lessonKey}`} lesson={{ ...lesson, readingPosition: positions[lessonKey] ?? lesson.readingPosition }} preview={preview} readingIdentity={readingIdentity} numbering={numbering} onNumbering={value => { setNumbering(value); writeLocal(preferenceKey, value ? "on" : "off"); }} onBusy={setNavigating} onPosition={value => setPositions(previous => ({ ...previous, [lessonKey]: value }))} refresh={refresh} />
+      {lesson.interactiveContent ? <InteractiveLessonReader key={`${readingIdentity}:${lessonKey}`} lesson={{ ...lesson, interactiveContent: lesson.interactiveContent, interactiveProgress: interactivePositions[lessonKey] ?? lesson.interactiveProgress }} preview={preview} readingIdentity={readingIdentity} onBusy={setNavigating} onProgress={value => setInteractivePositions(previous => ({ ...previous, [lessonKey]: value }))} refresh={refresh} /> : <LessonReader key={`${readingIdentity}:${lessonKey}`} lesson={{ ...lesson, readingPosition: positions[lessonKey] ?? lesson.readingPosition }} preview={preview} readingIdentity={readingIdentity} numbering={numbering} onNumbering={value => { setNumbering(value); writeLocal(preferenceKey, value ? "on" : "off"); }} onBusy={setNavigating} onPosition={value => setPositions(previous => ({ ...previous, [lessonKey]: value }))} refresh={refresh} />}
     </div>
   </div>;
 }

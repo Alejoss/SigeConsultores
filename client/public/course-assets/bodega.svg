@@ -1,0 +1,45 @@
+<svg viewBox="0 0 400 240" xmlns="http://www.w3.org/2000/svg">
+  <rect width="400" height="150" fill="#E6ECF2" />
+  <rect y="150" width="400" height="90" fill="#C9D3DD" />
+  <path d="M0 196H400" stroke="#E6B800" stroke-width="3" stroke-dasharray="14 8" />
+  <rect x="14" y="40" width="6" height="112" fill="#7A8794" />
+  <rect x="110" y="40" width="6" height="112" fill="#7A8794" />
+  <rect x="14" y="72" width="102" height="5" fill="#9AA6B2" />
+  <rect x="14" y="112" width="102" height="5" fill="#9AA6B2" />
+  <rect x="14" y="146" width="102" height="5" fill="#9AA6B2" />
+  <rect x="24" y="90" width="30" height="22" fill="#C99A5B" />
+  <rect x="60" y="94" width="30" height="18" fill="#B88548" />
+  <rect x="30" y="124" width="34" height="22" fill="#C99A5B" />
+  <rect x="70" y="128" width="30" height="18" fill="#D9A765" />
+  <rect x="24" y="44" width="28" height="28" fill="#D9A765" />
+  <g transform="rotate(-16 70 70)">
+    <rect x="52" y="40" width="30" height="30" fill="#C99A5B" />
+  </g>
+  <g transform="rotate(12 50 42)">
+    <rect x="36" y="14" width="28" height="26" fill="#B88548" />
+  </g>
+  <rect x="170" y="36" width="46" height="62" rx="3" fill="#5C6B79" />
+  <rect x="177" y="43" width="32" height="48" fill="#7F8E9C" />
+  <path d="M193 98C191 120 216 120 214 142" stroke="#222" stroke-width="3" fill="none" />
+  <path d="M214 142l4 8" stroke="#D98B2B" stroke-width="3" />
+  <polygon points="216,146 223,154 218,154 224,166 211,155 216,155" fill="#FFD400" stroke="#C9A000" />
+  <ellipse cx="140" cy="208" rx="40" ry="10" fill="#2E2E2E" opacity=".85" />
+  <ellipse cx="128" cy="205" rx="14" ry="3" fill="#6B6B6B" opacity=".7" />
+  <g transform="rotate(-18 262 204)">
+    <rect x="240" y="200" width="46" height="7" rx="2" fill="#8C98A4" />
+    <circle cx="240" cy="203" r="7" fill="#8C98A4" />
+    <rect x="278" y="196" width="14" height="14" rx="2" fill="#6F7B87" />
+  </g>
+  <circle cx="262" cy="112" r="8" fill="#F2C49B" />
+  <path d="M253 109a9 9 0 0 1 18 0z" fill="#F2B705" />
+  <rect x="254" y="121" width="16" height="30" rx="3" fill="#14305A" />
+  <rect x="255" y="151" width="6" height="22" fill="#2B3A4F" />
+  <rect x="263" y="151" width="6" height="22" fill="#2B3A4F" />
+  <rect x="334" y="70" width="52" height="82" fill="#2E8B57" />
+  <rect x="340" y="76" width="40" height="70" fill="#3FA56B" />
+  <rect x="336" y="50" width="48" height="15" rx="2" fill="#1F6B3F" />
+  <text x="360" y="61" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">SALIDA</text>
+  <rect x="322" y="128" width="40" height="36" fill="#C99A5B" />
+  <rect x="354" y="138" width="34" height="30" fill="#B88548" />
+  <rect x="334" y="104" width="34" height="26" fill="#D9A765" />
+</svg>

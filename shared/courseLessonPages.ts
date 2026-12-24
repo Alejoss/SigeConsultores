@@ -1,13 +1,16 @@
 import type { LessonContent } from './onlineCourses';
+import { isInteractiveContent } from './interactiveCourses';
+import type { InteractiveLessonContent, InteractiveScreen } from './interactiveCourses';
 
 /** Reading navigation only. These values never represent a grade or approval. */
 export type CourseLessonPage = {
   key: string;
-  kind: 'introduction' | 'block' | 'cierre' | 'ejemplo' | 'lecturas' | 'nota';
+  kind: 'introduction' | 'block' | 'cierre' | 'ejemplo' | 'lecturas' | 'nota' | 'interactive';
   title: string;
   html: string;
   objective?: string;
   blockNumber?: number;
+  screen?: InteractiveScreen;
 };
 export type CourseReadingPosition = {
   contentVersion: string;
@@ -15,7 +18,8 @@ export type CourseReadingPosition = {
   furthestPage: number;
 };
 
-export function buildCourseLessonPages(content: Partial<LessonContent>): CourseLessonPage[] {
+export function buildCourseLessonPages(content: Partial<LessonContent> | InteractiveLessonContent): CourseLessonPage[] {
+  if (isInteractiveContent(content)) return content.pantallas.map(screen => ({ key: screen.id, kind: 'interactive', title: screen.titulo, html: '', screen }));
   const pages: CourseLessonPage[] = [];
   const text = (value: unknown) => typeof value === 'string' ? value : '';
   if (text(content.objetivo).trim() || text(content.intro).trim()) {
@@ -31,6 +35,11 @@ export function buildCourseLessonPages(content: Partial<LessonContent>): CourseL
   }
   if (!pages.length) pages.push({ key: 'introduction', kind: 'introduction', title: 'Introducción', html: '' });
   return pages;
+}
+
+/** Same denominator for backend reading gates and the participant viewer. */
+export function countCourseLessonPages(content: Partial<LessonContent> | InteractiveLessonContent): number {
+  return buildCourseLessonPages(content).length;
 }
 
 /** Evaluation is represented by pageIndex === pageCount, never by a grade. */

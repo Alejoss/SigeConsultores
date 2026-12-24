@@ -13,6 +13,10 @@ import {
   removeCourseContent,
   evaluateLesson,
   saveReadingPosition,
+  saveInteractiveProgress,
+  uploadInteractiveAsset,
+  listInteractiveAssets,
+  interactiveActivityReport,
   exportCompanyCsv,
   loginCourse,
   logoutCourse,
@@ -99,8 +103,27 @@ export const onlineCoursesRouter = router({
     .input(z.object({ lessonId: z.number().int().positive(), contentVersion: z.string().regex(/^[a-f0-9]{64}$/), pageIndex: z.number().int().min(0).max(100000) }))
     .mutation(async ({ ctx, input }) => saveReadingPosition(await actorFrom(ctx), input)),
 
+  saveInteractiveProgress: publicProcedure
+    .input(z.object({
+      lessonId: z.number().int().positive(), contentVersion: z.string().regex(/^[a-f0-9]{64}$/), pageIndex: z.number().int().min(0).max(100).optional(),
+      event: z.object({ screenId: z.string().min(1).max(120), componentIndex: z.number().int().min(0).max(11), kind: z.enum(["reveal", "answer", "sequence", "activate", "point", "chart", "hint"]), index: z.number().int().min(0).max(100).optional(), questionIndex: z.number().int().min(0).max(4).optional(), pointId: z.string().min(1).max(120).optional() }).strict().optional(),
+    }).strict())
+    .mutation(async ({ ctx, input }) => saveInteractiveProgress(await actorFrom(ctx), input)),
+
+  uploadInteractiveAsset: publicProcedure
+    .input(z.object({ companyId: companyIdInput, moduleId: z.number().int().positive(), name: z.string().min(1).max(100), contentBase64: z.string().min(1).max(204800), contentType: z.enum(["image/svg+xml", "image/png"]) }).strict())
+    .mutation(async ({ ctx, input: { companyId, ...input } }) => uploadInteractiveAsset(await companyActorFrom(ctx, companyId), input)),
+
+  listInteractiveAssets: publicProcedure
+    .input(z.object({ companyId: companyIdInput, moduleId: z.number().int().positive() }).strict())
+    .query(async ({ ctx, input: { companyId, ...input } }) => listInteractiveAssets(await companyActorFrom(ctx, companyId), input)),
+
+  interactiveActivityReport: publicProcedure
+    .input(z.object({ companyId: companyIdInput, workerId: z.number().int().positive().optional(), lessonId: z.number().int().positive().optional() }).strict().optional())
+    .query(async ({ ctx, input }) => interactiveActivityReport(await companyActorFrom(ctx, input?.companyId), input || {})),
+
   evaluate: publicProcedure
-    .input(z.object({ lessonId: z.number().int(), answers: z.array(z.string()) }))
+    .input(z.object({ lessonId: z.number().int().positive(), answers: z.array(z.string().max(100)).max(100), contentVersion: z.string().regex(/^[a-f0-9]{64}$/).optional(), requestId: z.string().uuid().optional() }).strict())
     .mutation(async ({ ctx, input }) => evaluateLesson(await actorFrom(ctx), input)),
 
   certificate: publicProcedure

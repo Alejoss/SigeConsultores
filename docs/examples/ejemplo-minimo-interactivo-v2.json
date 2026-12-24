@@ -1,0 +1,127 @@
+{
+  "schemaVersion": "2.0",
+  "id": "ejemplo",
+  "titulo": "Ejemplo",
+  "idioma": "es",
+  "duracionMin": 5,
+  "objetivo": "Al terminar, podrás decidir qué hacer ante un peligro.",
+  "modulos": [
+    {
+      "id": "m1",
+      "nombre": "Peligros"
+    }
+  ],
+  "pantallas": [
+    {
+      "id": "p01",
+      "modulo": "m1",
+      "titulo": "Peligro inminente",
+      "completa": "al_interactuar",
+      "componentes": [
+        {
+          "tipo": "texto",
+          "estilo": "lead",
+          "texto": "Peligro inminente es el que puede causar daño grave **ahora mismo**."
+        },
+        {
+          "tipo": "preguntas_inmediatas",
+          "modo": "botones",
+          "secuencial": false,
+          "items": [
+            {
+              "enunciado": "Chispas y olor a quemado en el tablero.",
+              "opciones": [
+                "Detener la tarea",
+                "Avisar"
+              ],
+              "correcta": 0,
+              "explicacion": "Puede causar una descarga o un incendio ahora."
+            },
+            {
+              "enunciado": "Un letrero de seguridad está despintado.",
+              "opciones": [
+                "Detener la tarea",
+                "Avisar"
+              ],
+              "correcta": 1,
+              "explicacion": "No es urgente. Avisa al responsable de SST."
+            }
+          ]
+        },
+        {
+          "tipo": "destacado",
+          "estilo": "alerta",
+          "texto": "Peligro inminente: detén la tarea y avisa al responsable de SST."
+        }
+      ]
+    },
+    {
+      "id": "p02",
+      "modulo": "m1",
+      "titulo": "Lo que me llevo",
+      "completa": "siempre",
+      "componentes": [
+        {
+          "tipo": "destacado",
+          "estilo": "central",
+          "texto": "Mira, decide, avisa y participa."
+        }
+      ]
+    }
+  ],
+  "evaluacion": {
+    "aprueba": 4,
+    "preguntas": [
+      {
+        "enunciado": "Ves chispas en un tablero. ¿Qué haces?",
+        "opciones": [
+          "Detener la tarea y avisar",
+          "Seguir",
+          "Esperar",
+          "Repararlo"
+        ],
+        "correcta": 0
+      },
+      {
+        "enunciado": "Un letrero de seguridad está despintado. ¿Qué haces?",
+        "opciones": [
+          "Ignorarlo",
+          "Reparar el tablero eléctrico",
+          "Avisar al responsable de SST",
+          "Seguir sin informar"
+        ],
+        "correcta": 2
+      },
+      {
+        "enunciado": "¿Qué caracteriza al peligro inminente?",
+        "opciones": [
+          "Siempre es un letrero despintado",
+          "Puede causar daño grave ahora mismo",
+          "Solo requiere avisar al final del turno",
+          "Solo existe después de una lesión"
+        ],
+        "correcta": 1
+      },
+      {
+        "enunciado": "¿Qué secuencia resume lo que te llevas del curso?",
+        "opciones": [
+          "Ignora, espera, sigue y calla",
+          "Repara, improvisa, espera y sigue",
+          "Mira, calla, espera y sigue",
+          "Mira, decide, avisa y participa"
+        ],
+        "correcta": 3
+      },
+      {
+        "enunciado": "¿Por qué debes detener la tarea ante chispas y olor a quemado?",
+        "opciones": [
+          "Para terminar más rápido el turno",
+          "Porque el letrero está despintado",
+          "Porque puede haber una descarga o un incendio ahora",
+          "Porque no es un problema urgente"
+        ],
+        "correcta": 2
+      }
+    ]
+  }
+}

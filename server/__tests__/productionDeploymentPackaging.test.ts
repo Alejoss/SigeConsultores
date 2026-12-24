@@ -23,11 +23,14 @@ describe('Production bootstrap packaging and readiness', () => {
     };
     inspect('scripts/annual-additive-schema.mjs');
     inspect('scripts/operational-reports-additive-schema.mjs');
+    inspect('scripts/course-interactive-additive-schema.mjs');
     expect(visited.has('scripts/finding-tasks-additive-schema.mjs')).toBe(true);
   });
 
   it('resolves bootstrap imports in the final image at build time without invoking the CLI or SQL', () => {
-    expect(runner).toContain('RUN node --input-type=module -e "await import(\'./scripts/annual-additive-schema.mjs\'); await import(\'./scripts/course-reading-additive-schema.mjs\'); await import(\'./scripts/operational-reports-additive-schema.mjs\')"');
+    const check = runner.split('\n').find(line => line.startsWith('RUN node --input-type=module -e '));
+    expect(check).toBeDefined();
+    for (const name of ['annual-additive-schema', 'course-reading-additive-schema', 'operational-reports-additive-schema', 'course-interactive-additive-schema']) expect(check).toContain(`await import('./scripts/${name}.mjs')`);
     const source = readFileSync(resolve(root, 'scripts/annual-additive-schema.mjs'), 'utf8');
     expect(source).toContain('process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href');
   });
