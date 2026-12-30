@@ -11,6 +11,9 @@ import { runInAnnualScope } from './runtime';
 import { getConsolidatedScheduleActivities } from '../lib/consolidatedScheduleActivities';
 import { additionalActivitySnapshot, exactCommitmentReference, resetAdditionalCommitment, resetAdditionalPeriod } from './additionalActivities';
 import { exactOtgSnapshot, parseOtgMatrix, resetOtgExecution } from './otgActivities';
+import { parseAnnualStoredFodaCategory } from './fodaJson';
+import { collectAnnualParticipantDependencies } from './participantDependencies';
+import { CORPORATE_FODA_TABLES, planCorporateFodaIdentity } from './corporateFodaIdentity';
 
 export type AnnualRow = Record<string,any>;
 export type AnnualDataset = Map<string,AnnualRow[]>;
@@ -97,7 +100,6 @@ type FodaPolicyLink={key:string;objectiveId:number};
 function fodaPolicyLinks(row:AnnualRow):FodaPolicyLink[] {
   const links:FodaPolicyLink[]=[];
   for (const column of fodaColumns) {
-    if (column!=='matrixData' && typeof row[column]==='string' && !/^[\s]*[\[{]/.test(row[column])) continue;
     const visit=(item:any)=> {
       if (!item || typeof item!=='object') return;
       if (item.policyObjectiveId!==undefined && item.policyObjectiveId!==null && item.policyObjectiveId!=='') {
@@ -109,7 +111,11 @@ function fodaPolicyLinks(row:AnnualRow):FodaPolicyLink[] {
       }
       for (const value of Object.values(item)) if (value && typeof value==='object') visit(value);
     };
-    visit(parseAnnualJson(row[column],`processFODA.${column}`));
+    // Compatibility is read-only and limited to stored categories. OTG matrix
+    // identities and incoming JSON retain their existing strict parsing.
+    visit(column==='matrixData'
+      ? parseAnnualJson(row[column],`processFODA.${column}`)
+      : parseAnnualStoredFodaCategory(row[column],`processFODA.${column}`));
   }
   return links;
 }
@@ -580,7 +586,7 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   // New source organizational rows admitted after workspace creation are
   // inserted only by their exact stable IDs; occupied destination rows are not
   // refreshed or silently overwritten.
-  for (const table of ['processParticipants','processParticipantCompetencies','participantWorkerAssignments','companyFODAs','companyFODASelections']) {
+  for (const table of ['processParticipants','processParticipantCompetencies','participantWorkerAssignments']) {
     const existingIds=ids(destination,table);
     const sourceRows=processRows(normalized,table,processId);
     for (const row of sourceRows.filter(r=>existingIds.has(Number(r.id)))) {
@@ -590,6 +596,62 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
     const lateRows=sourceRows.filter(r=>!existingIds.has(Number(r.id))).map(copy);
     selected.set(table,lateRows);
     destination.set(table,[...(destination.get(table)||[]),...lateRows]);
+  }
+  // Corporate rows can be created independently in both years. Their local
+  // IDs are not canonical people/process identities: preserve the occupant and
+  // record an explicit source -> destination mapping instead of overwriting it.
+  const minimumNewId={companyFODAs:1,companyFODASelections:1};
+  for (const table of CORPORATE_FODA_TABLES) {
+    const [sourceMax]=await annualRows(c,`SELECT COALESCE(MAX(id),0) maxId FROM ${physical(source,table)} FOR SHARE`);
+    const [targetMax]=await annualRows(c,`SELECT COALESCE(MAX(id),0) maxId FROM ${physical(target,table)} FOR UPDATE`);
+    minimumNewId[table]=Math.max(Number(sourceMax.maxId),Number(targetMax.maxId))+1;
+  }
+  const corporateLineage=await annualRows(c,"SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName IN ('companyFODAs','companyFODASelections') FOR UPDATE",[target.id]);
+  const corporatePlan=planCorporateFodaIdentity({source:normalized,destination,sourceWorkspaceId:source.id,targetWorkspaceId:target.id,companyId:target.companyId,processId,lineageRows:corporateLineage,minimumNewId});
+  for (const reuse of corporatePlan.reused.filter(row=>!row.sourceRow)) {
+    // Absence in the tenant-filtered dataset is not global historical absence.
+    // A still-existing foreign entity must never be accepted as a deleted parent.
+    const existing=await annualRows(c,`SELECT id FROM ${physical(source,reuse.table)} WHERE id=? FOR SHARE`,[reuse.reference.sourceEntityId]);
+    if (existing.length) fail(`El padre histórico ${reuse.table}:${reuse.reference.sourceEntityId} existe fuera del alcance de esta empresa o proceso en el año origen. No se incorpora una referencia ajena ni se reasigna el FODA.`);
+  }
+  const mappedSourceRows=new Map<string,AnnualRow>();
+  for (const addition of corporatePlan.additions) {
+    const {table,sourceRow,destinationRow,reference}=addition;
+    selected.get(table)!.push(destinationRow);
+    destination.get(table)!.push(destinationRow);
+    const key=`${table}:${destinationRow.id}`;
+    mappedSourceRows.set(key,rowById(data,table,sourceRow.id));
+    refs.set(key,reference);
+  }
+  // Resolve a resource/KPI's exact late parent even if its owning area remains
+  // pending. Only organizational definitions are added, never the area's plan.
+  const participantPlan=collectAnnualParticipantDependencies(normalized,destination,selected);
+  for (const [table,rows] of Array.from(participantPlan.additions)) {
+    selected.get(table)!.push(...rows);
+    destination.get(table)!.push(...rows);
+  }
+  const lateParticipantIds=ids(participantPlan.additions,'processParticipants');
+  for (const row of (normalized.get('processParticipantCompetencies')||[]).filter(r=>lateParticipantIds.has(Number(r.processParticipantId)))) {
+    const existing=ids(destination,'processParticipantCompetencies');
+    if (existing.has(Number(row.id))) {
+      const [origin]=await annualRows(c,'SELECT sourceWorkspaceId,sourceEntityId,sourceTableName FROM annualEntityLineage WHERE workspaceId=? AND tableName=? AND entityId=? FOR UPDATE',[target.id,'processParticipantCompetencies',row.id]);
+      if (!origin || Number(origin.sourceWorkspaceId)!==source.id || Number(origin.sourceEntityId)!==Number(row.id) || origin.sourceTableName!=='processParticipantCompetencies') fail(`Colisión tardía processParticipantCompetencies:${row.id}; no se sobrescriben competencias del año destino`);
+    } else {
+      const definition=copy(row);
+      selected.get('processParticipantCompetencies')!.push(definition);
+      destination.get('processParticipantCompetencies')!.push(definition);
+    }
+  }
+  for (const entry of participantPlan.existingReferences) {
+    const isSourceReference=entry.references.some(ref=>ref.origin!=='destination' || (selected.get(ref.table)||[]).some(row=>Number(row.id)===ref.childId));
+    if (!isSourceReference) continue; // Native destination references stay native.
+    const occupied=await annualRows(c,`SELECT id FROM ${physical(target,entry.table)} WHERE id=? FOR UPDATE`,[entry.id]);
+    if (!occupied.length) continue; // Staged definitions receive lineage on INSERT.
+    const origins=await annualRows(c,'SELECT sourceWorkspaceId,sourceEntityId,sourceTableName FROM annualEntityLineage WHERE workspaceId=? AND tableName=? AND entityId=? FOR UPDATE',[target.id,entry.table,entry.id]);
+    if (!entry.sourcePresent || origins.length!==1 || Number(origins[0].sourceWorkspaceId)!==source.id || Number(origins[0].sourceEntityId)!==entry.id || origins[0].sourceTableName!==entry.table) {
+      const ref=entry.references.find(r=>r.origin!=='destination')||entry.references[0];
+      fail(`La referencia ${ref.table}:${ref.childId}, campo ${ref.column}, necesita ${entry.table}:${entry.id}, pero su identidad de origen no coincide con la del año destino. No se sobrescribe ni reasigna; requiere revisión de esa referencia.`);
+    }
   }
   const existingDocuments=ids(destination,'documents');
   selected.set('documents',processRows(normalized,'documents',processId).filter(r=>!existingDocuments.has(Number(r.id))).map(copy));
@@ -606,7 +668,7 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
     await c.query(`DELETE FROM ${physical(target,'linkedCommitmentEvidence')} WHERE linkedCommitmentId=? AND companyId=?`,[id,target.companyId]);
   }
   for (const [table,rows] of Array.from(selected)) for (const row of rows) {
-    const sourceRow=rowById(data,table,row.id);
+    const sourceRow=mappedSourceRows.get(`${table}:${row.id}`)||rowById(data,table,row.id);
     await collectAnnualFileKeys(c,[sourceRow],source.id,`approved-source:${table}`);
     await insertAnnualRow(c,source,target,table,sourceRow,row,'approved-process',decisionIds.get(`${table}:${row.id}`)||[],refs.get(`${table}:${row.id}`)||null,table==='processCharacterizations' || (table==='linkedCommitments' && preservedCommitments.has(Number(row.id))));
   }

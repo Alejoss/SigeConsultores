@@ -10,6 +10,7 @@ import { runInAnnualScope } from '../annual/runtime';
 import { getConsolidatedScheduleActivities } from '../lib/consolidatedScheduleActivities';
 import { assertAnnualIntegrationDatabase } from './helpers/annualTestSafety';
 import { exactOtgSnapshot } from '../annual/otgActivities';
+import { parseStoredFodaArray } from '../../shared/fodaStoredJson';
 
 // Refuse BEFORE connecting. Never use review/source/production, even to discover data.
 assertAnnualIntegrationDatabase();
@@ -18,11 +19,15 @@ const suite = describe;
 // marks. Explicit seeds must not pull unrelated suites into our digest/cleanup.
 const C=998710001, OTHER=998710002, P=998710011, P2=998710012, EMPTY=998710013, ROW=998710201;
 const actor={role:'admin',accountId:998710021};
-const sourceTables=['companyInfo','policies','policyObjectives','strategicObjectives','strategicObjectiveMeasurementConfigs','strategicObjectiveMeasurements','processCharacterizations','processParticipants','participantWorkerAssignments','payrollEmployees','audits','operationalFindings','operationalFindingTasks','linkedCommitments','linkedCommitmentEvidence','companyCompliances','companyTrainings','trainingBackups','managementPrograms','programActions','programActionBaselines','inspections','processTacticalObjectives','processFODA','stakeholders','criticalityMatrix','documents'];
+const sourceTables=['companyInfo','policies','policyObjectives','strategicObjectives','strategicObjectiveMeasurementConfigs','strategicObjectiveMeasurements','processCharacterizations','processParticipants','processParticipantCompetencies','processResources','companyFODAs','companyFODASelections','participantWorkerAssignments','participantWorkerKpis','payrollEmployees','audits','operationalFindings','operationalFindingTasks','linkedCommitments','linkedCommitmentEvidence','companyCompliances','companyTrainings','trainingBackups','managementPrograms','programActions','programActionBaselines','inspections','processTacticalObjectives','processFODA','stakeholders','criticalityMatrix','documents'];
 const fixtureIds:Record<string,number[]>={accounts:[actor.accountId],companies:[C,OTHER],processes:[P,P2,EMPTY],...Object.fromEntries(sourceTables.map(t=>[t,[ROW]])),linkedCommitments:[ROW,ROW+1],linkedCommitmentEvidence:[ROW,ROW+1]};
 fixtureIds.policies=[ROW,ROW+602];
 fixtureIds.policyObjectives=[ROW,ROW+600,ROW+601]; // +600 deliberately does not exist.
-const historicalStrength={id:'strength-old',fodaElementId:'historical-stable',statement:'Institutional knowledge retained',subprocess:'Accounting',policyObjectiveId:ROW+600,policyObjective:'Deleted old objective',policyObjectiveDescription:'Historical label retained',selectedObjectiveContent:'Deleted old objective\n\nHistorical label retained'};
+fixtureIds.processParticipants=[ROW,ROW+50];
+fixtureIds.processParticipantCompetencies=[ROW+50];
+fixtureIds.companyFODAs=[ROW+50,ROW+55];
+fixtureIds.companyFODASelections=[ROW+50,ROW+55];
+const historicalStrength={id:'strength-old',fodaElementId:'historical-stable',statement:'Institutional knowledge\nretained',subprocess:'Accounting',policyObjectiveId:ROW+600,policyObjective:'Deleted old objective',policyObjectiveDescription:'Historical label retained',selectedObjectiveContent:'Deleted old objective\n\nHistorical label retained'};
 const createdRows=new Map<string,number[]>();
 const createdWorkspaceIds:number[]=[];
 let base:any,target:any;
@@ -155,7 +160,7 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
       await q(`DELETE FROM annualWorkspaces WHERE id IN (${placeholders}) AND companyId=?`,[...workspaceIds,C]);
     }
     // FK order and exact IDs only; never delete a whole high-ID interval.
-    for (const table of ['planningCycleDecisions','planningCycles','strategicObjectiveMeasurements','strategicObjectiveMeasurementConfigs','participantWorkerAssignments','processParticipants','linkedCommitmentEvidence','linkedCommitments','trainingBackups','programActionBaselines','programActions','documents','criticalityMatrix','stakeholders','processFODA','processTacticalObjectives','processCharacterizations','policyObjectives','policies','strategicObjectives','companyInfo','operationalFindingTasks','operationalFindings','audits','companyCompliances','companyTrainings','managementPrograms','inspections','payrollEmployees','processes','companies','accounts']) {
+    for (const table of ['planningCycleDecisions','planningCycles','strategicObjectiveMeasurements','strategicObjectiveMeasurementConfigs','companyFODASelections','companyFODAs','processResources','processParticipantCompetencies','participantWorkerKpis','participantWorkerAssignments','processParticipants','linkedCommitmentEvidence','linkedCommitments','trainingBackups','programActionBaselines','programActions','documents','criticalityMatrix','stakeholders','processFODA','processTacticalObjectives','processCharacterizations','policyObjectives','policies','strategicObjectives','companyInfo','operationalFindingTasks','operationalFindings','audits','companyCompliances','companyTrainings','managementPrograms','inspections','payrollEmployees','processes','companies','accounts']) {
       const ids=createdRows.get(table);
       if (ids?.length) await q(`DELETE FROM ${quoteIdentifier(table)} WHERE id IN (${ids.map(()=>'?').join(',')})`,ids);
     }
@@ -193,6 +198,30 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     expect((await createAnnualWorkspace({companyId:C,year:2027,sourceYear:2026,strategy:{...PRESERVE_STRATEGY},actor})).id).toBe(target.id);
     await expect(createAnnualWorkspace({companyId:C,year:2027,sourceYear:2026,strategy:{...PRESERVE_STRATEGY,policy:false},actor})).rejects.toThrow(/distintas/);
     expect(await sourceDigest()).toBe(beforeHash);
+  });
+  it('prepares independent native 2027 FODA collisions and an exact participant created later in another pending area',async()=> {
+    await seed('processParticipants','INSERT INTO processParticipants(id,processCharacterizationId,position,orderIndex) VALUES(?,?,?,0)',[ROW+50,EMPTY,'Late other-area position'],[ROW+50]);
+    await seed('processParticipantCompetencies',"INSERT INTO processParticipantCompetencies(id,processParticipantId,name,competencyType,competencyLevel) VALUES(?,?,?,'tecnica','avanzado')",[ROW+50,ROW+50,'Late exact competency'],[ROW+50]);
+    await seed('processResources','INSERT INTO processResources(id,processCharacterizationId,participantId,resourceType,resourceName,orderIndex) VALUES(?,?,?,?,?,0)',[ROW,ROW,ROW+50,'Human','Cross-area late resource'],[ROW]);
+    await seed('companyFODAs',"INSERT INTO companyFODAs(id,companyId,type,description,processId,isCustom) VALUES(?,?,'Fortaleza',?,?,0)",[ROW+50,C,'Original 2026 corporate text',P],[ROW+50]);
+    await seed('companyFODASelections',"INSERT INTO companyFODASelections(id,companyId,processId,type,originalText,isSelected,companyFODAId) VALUES(?,?,?,'Fortaleza',?,1,?)",[ROW+50,C,P,'Original 2026 selected text',ROW+50],[ROW+50]);
+    const corporate=quoteIdentifier(namespaceTable(target.id,'companyFODAs'));
+    const selections=quoteIdentifier(namespaceTable(target.id,'companyFODASelections'));
+    await q(`INSERT INTO ${corporate}(id,companyId,type,description,isCustom) VALUES(?,?,'Fortaleza',?,1)`,[ROW+50,C,'Native 2027 text must remain']);
+    await q(`INSERT INTO ${selections}(id,companyId,processId,type,originalText,isSelected,companyFODAId) VALUES(?,?,?,'Fortaleza',?,1,?)`,[ROW+50,C,EMPTY,'Native 2027 selection must remain',ROW+50]);
+    const raw=JSON.stringify([historicalStrength]).replace(/\\n/g,'\n');
+    expect(()=>JSON.parse(raw)).toThrow();
+    expect(parseStoredFodaArray(raw)).toEqual([historicalStrength]);
+    await q('UPDATE processFODA SET strengths=? WHERE id=?',[raw,ROW]);
+    expect(await q(`SELECT id FROM ${quoteIdentifier(namespaceTable(target.id,'processParticipants'))} WHERE id=?`,[ROW+50])).toEqual([]);
+    expect(await getProcessWorkspaceStatus(target.id,EMPTY)).toBe('pending');
+    await seed('participantWorkerKpis','INSERT INTO participantWorkerKpis(id,participantWorkerAssignmentId,year,name,monthlyTarget) VALUES(?,?,2026,?,100)',[ROW,ROW,'Selected exact worker KPI'],[ROW]);
+    // The assignment itself retains exact source lineage, but its edited FK
+    // values now legitimately refer to native destination organization rows.
+    await q(`INSERT INTO ${quoteIdentifier(namespaceTable(target.id,'processParticipants'))}(id,processCharacterizationId,position,orderIndex) VALUES(?,?,?,0)`,[ROW+70,ROW,'Native 2027 participant']);
+    await q(`INSERT INTO ${quoteIdentifier(namespaceTable(target.id,'payrollEmployees'))}(id,companyId,fullName,identityCard,area,position,hireDate) VALUES(?,?,?,?,?,?, '2027-01-01')`,[ROW+70,C,'Native 2027 worker','annual-native-2027','OrgArea','Native position']);
+    await q(`UPDATE ${quoteIdentifier(namespaceTable(target.id,'participantWorkerAssignments'))} SET processParticipantId=?,payrollEmployeeId=? WHERE id=?`,[ROW+70,ROW+70,ROW]);
+    beforeHash=await sourceDigest();
   });
   it('requires actual ready+approved cycle then selects exact OTE task, OTG row and GPI with reset',async()=> {
     await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/ready/);
@@ -277,11 +306,56 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await q('UPDATE planningCycleDecisions SET createdAt=DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY) WHERE targetCycleId=?',[ROW]);
     await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/cambió desde preparación/);
     await q('UPDATE planningCycles SET preparedAt=CURRENT_TIMESTAMP,managerReviewedAt=CURRENT_TIMESTAMP WHERE id=?',[ROW]);
+    const [sourceKpi]=await q('SELECT * FROM participantWorkerKpis WHERE id=?',[ROW]);
+    await seed('planningCycleDecisions',"INSERT INTO planningCycleDecisions(id,targetCycleId,itemType,sourceItemKey,title,sourcePayloadJson,decision) VALUES(?,?,'participant_kpi',?,?,?,'migrate')",[ROW+80,ROW,String(ROW),'Selected exact worker KPI',JSON.stringify(sourceKpi)],[ROW+80]);
+    const assignmentTable=quoteIdentifier(namespaceTable(target.id,'participantWorkerAssignments'));
+    const participantTable=quoteIdentifier(namespaceTable(target.id,'processParticipants'));
+    const [preservedAssignment]=await q(`SELECT * FROM ${assignmentTable} WHERE id=?`,[ROW]);
+    // Missing/wrong assignment provenance still rejects the occupied identity.
+    await q("UPDATE annualEntityLineage SET sourceEntityId=? WHERE workspaceId=? AND tableName='participantWorkerAssignments' AND entityId=?",[ROW+71,target.id,ROW]);
+    try {
+      await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/Colisión tardía participantWorkerAssignments/);
+      expect(await q(`SELECT * FROM ${assignmentTable} WHERE id=?`,[ROW])).toEqual([preservedAssignment]);
+      expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    } finally {
+      await q("UPDATE annualEntityLineage SET sourceEntityId=? WHERE workspaceId=? AND tableName='participantWorkerAssignments' AND entityId=?",[ROW,target.id,ROW]);
+    }
+    // A late participant's occupied native ID cannot be adopted as the source.
+    await q(`INSERT INTO ${participantTable}(id,processCharacterizationId,position,orderIndex) VALUES(?,?,?,0)`,[ROW+50,EMPTY,'Native colliding participant']);
+    try {
+      await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/identidad de origen no coincide/);
+      expect((await q(`SELECT position FROM ${participantTable} WHERE id=?`,[ROW+50]))[0].position).toBe('Native colliding participant');
+      expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    } finally {
+      await q(`DELETE FROM ${participantTable} WHERE id=?`,[ROW+50]);
+    }
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).toEqual({alreadyIncorporated:false});
+    expect(await q(`SELECT * FROM ${assignmentTable} WHERE id=?`,[ROW])).toEqual([preservedAssignment]);
+    expect((await q(`SELECT year,participantWorkerAssignmentId FROM ${quoteIdentifier(namespaceTable(target.id,'participantWorkerKpis'))} WHERE id=?`,[ROW]))[0]).toEqual({year:2027,participantWorkerAssignmentId:ROW});
+    expect((await q(`SELECT position FROM ${participantTable} WHERE id=?`,[ROW+70]))[0].position).toBe('Native 2027 participant');
+    expect((await q(`SELECT fullName FROM ${quoteIdentifier(namespaceTable(target.id,'payrollEmployees'))} WHERE id=?`,[ROW+70]))[0].fullName).toBe('Native 2027 worker');
     const [ote]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processTacticalObjectives'))}`);
     const plan=JSON.parse(ote.planningData);expect(plan.resultKeys).toHaveLength(1);expect(plan.resultKeys[0].tasks).toHaveLength(1);expect(plan.resultKeys[0].tasks[0]).toMatchObject({id:'task-migrate',percentageCompleted:0});
     const [foda]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processFODA'))}`);expect(JSON.parse(foda.matrixData).map((r:any)=>r.id)).toEqual(['otg-migrate','otg-close']);
-    expect(JSON.parse(foda.strengths)).toEqual([historicalStrength]);
+    expect(foda.strengths).toBe(sourceFoda.strengths);
+    expect(parseStoredFodaArray(foda.strengths)).toEqual([historicalStrength]);
+    expect(await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processParticipants'))} WHERE id=?`,[ROW+50])).toEqual(await q('SELECT * FROM processParticipants WHERE id=?',[ROW+50]));
+    expect(await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processParticipantCompetencies'))} WHERE id=?`,[ROW+50])).toEqual(await q('SELECT * FROM processParticipantCompetencies WHERE id=?',[ROW+50]));
+    expect((await q(`SELECT participantId FROM ${quoteIdentifier(namespaceTable(target.id,'processResources'))} WHERE id=?`,[ROW]))[0].participantId).toBe(ROW+50);
+    expect(await getProcessWorkspaceStatus(target.id,EMPTY)).toBe('pending');
+    const corporate=quoteIdentifier(namespaceTable(target.id,'companyFODAs'));
+    const selections=quoteIdentifier(namespaceTable(target.id,'companyFODASelections'));
+    expect((await q(`SELECT description FROM ${corporate} WHERE id=?`,[ROW+50]))[0].description).toBe('Native 2027 text must remain');
+    const [migratedCorporate]=await q(`SELECT * FROM ${corporate} WHERE processId=?`,[P]);
+    expect(migratedCorporate.id).not.toBe(ROW+50);
+    expect(migratedCorporate.description).toBe('Original 2026 corporate text');
+    const [mappedSelection]=await q(`SELECT * FROM ${selections} WHERE processId=?`,[P]);
+    expect(mappedSelection.id).not.toBe(ROW+50);
+    expect(mappedSelection.companyFODAId).toBe(migratedCorporate.id);
+    expect((await q(`SELECT originalText FROM ${selections} WHERE id=?`,[ROW+50]))[0].originalText).toBe('Native 2027 selection must remain');
+    const [corporateLineage]=await q("SELECT sourceEntityId,referenceJson FROM annualEntityLineage WHERE workspaceId=? AND tableName='companyFODAs' AND entityId=?",[target.id,migratedCorporate.id]);
+    expect(Number(corporateLineage.sourceEntityId)).toBe(ROW+50);
+    expect(JSON.parse(corporateLineage.referenceJson)).toMatchObject({sourceEntityId:ROW+50,destinationEntityId:migratedCorporate.id});
     expect(await q(`SELECT id FROM ${quoteIdentifier(namespaceTable(target.id,'policyObjectives'))} WHERE id=?`,[ROW+600])).toEqual([]);
     const [otg,childOnlyOtg]=JSON.parse(foda.matrixData);
     expect(otg).toMatchObject({situacionInicial:'Narrative 2026 preserved',resultadoEsperado:'Expected intact',indicador:'Measure intact',puntoPartida:10,puntoLlegada:100,alcanzado:null,porcentajeAlcanzadoOTG:0,porcentajeCumplimiento:0,observacion:''});
@@ -300,7 +374,37 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
   });
   it('permits empty approved structure, but rejects cross-company processes',async()=> {
     await seed('planningCycles',"INSERT INTO planningCycles(id,companyId,processId,cycleYear,status,managerApprovalStatus,managerReviewedAt) VALUES(?,?,?,2027,'ready','approved',CURRENT_TIMESTAMP)",[ROW+100,C,EMPTY],[ROW+100]);
+    const corporate=quoteIdentifier(namespaceTable(target.id,'companyFODAs'));
+    const selections=quoteIdentifier(namespaceTable(target.id,'companyFODASelections'));
+    // Existing deselection legitimately deletes the destination FODA but retains
+    // its lineage. That unrelated deletion must not block EMPTY or resurrect P.
+    const [previous]=await q(`SELECT id FROM ${corporate} WHERE processId=?`,[P]);
+    await q(`UPDATE ${selections} SET isSelected=0,companyFODAId=NULL WHERE processId=? AND companyFODAId=?`,[P,previous.id]);
+    await q(`DELETE FROM ${corporate} WHERE id=? AND processId=? AND companyId=?`,[previous.id,P,C]);
+    expect(await q("SELECT id FROM annualEntityLineage WHERE workspaceId=? AND tableName='companyFODAs' AND entityId=?",[target.id,previous.id])).toHaveLength(1);
+    // Simulate prior historical lineage: scoped absence is not global absence.
+    // +55 stays distinct from +51 allocated by the earlier collision fixture.
+    await seed('companyFODAs',"INSERT INTO companyFODAs(id,companyId,type,description,processId,isCustom) VALUES(?,?,'Fortaleza',?,?,0)",[ROW+55,OTHER,'Foreign source must not be adopted',P2],[ROW+55]);
+    await seed('companyFODASelections',"INSERT INTO companyFODASelections(id,companyId,processId,type,originalText,isSelected,companyFODAId) VALUES(?,?,?,'Fortaleza',?,1,?)",[ROW+55,C,EMPTY,'Exact historical selection',ROW+55],[ROW+55]);
+    await q(`INSERT INTO ${corporate}(id,companyId,type,description,processId,isCustom) VALUES(?,?,'Fortaleza',?,?,0)`,[ROW+55,C,'Historical destination text must remain',EMPTY]);
+    const [retained]=await q(`SELECT * FROM ${corporate} WHERE id=?`,[ROW+55]);
+    await q("INSERT INTO annualEntityLineage(workspaceId,tableName,entityId,sourceWorkspaceId,sourceYear,sourceTableName,sourceEntityId,sourceHash,destinationHash,reason) VALUES(?,'companyFODAs',?,?,2026,'companyFODAs',?,?,?,'approved-process')",[target.id,ROW+55,base.id,ROW+55,annualHash({id:ROW+55}),annualHash(retained)]);
+    const seededHash=await sourceDigest();
+    await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:EMPTY,actor})).rejects.toThrow(/padre histórico.*existe fuera del alcance/);
+    expect(await getProcessWorkspaceStatus(target.id,EMPTY)).toBe('pending');
+    expect(await q(`SELECT * FROM ${selections} WHERE id=?`,[ROW+55])).toEqual([]);
+    expect(await q(`SELECT * FROM ${corporate} WHERE id=?`,[ROW+55])).toEqual([retained]);
+    expect(await sourceDigest()).toBe(seededHash);
+    // Remove ONLY the synthetic foreign TEST fixture. A genuinely absent parent
+    // with exact historical lineage may now reuse its untouched destination row.
+    await q('DELETE FROM companyFODAs WHERE id=? AND companyId=?',[ROW+55,OTHER]);
+    beforeHash=await sourceDigest();
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:EMPTY,actor})).toEqual({alreadyIncorporated:false});
+    expect((await q(`SELECT companyFODAId FROM ${selections} WHERE id=?`,[ROW+55]))[0].companyFODAId).toBe(ROW+55);
+    expect(await q(`SELECT * FROM ${corporate} WHERE id=?`,[ROW+55])).toEqual([retained]);
+    expect(await q(`SELECT id FROM ${corporate} WHERE id=?`,[previous.id])).toEqual([]);
+    expect((await q(`SELECT companyFODAId FROM ${selections} WHERE processId=?`,[P]))[0].companyFODAId).toBeNull();
+    expect(await sourceDigest()).toBe(beforeHash);
     await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P2,actor})).rejects.toThrow(/pertenece/);
     expect(await getProcessWorkspaceStatus(target.id,P)).toBe('incorporated');
   });
