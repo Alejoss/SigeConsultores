@@ -29,7 +29,6 @@ export default function ProcessResources() {
   const isManagerAccess = localStorage.getItem('managerCompanyId') !== null || isManagerLogin;
   const companyId = useMemo(() => getCompanyIdFromSession() || 0, []);
   const [processId, setProcessId] = useState<number | null>(null);
-  const [processName, setProcessName] = useState("Proceso");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingParticipantId, setEditingParticipantId] = useState<number | null>(null);
   const [formData, setFormData] = useState<ResourceData>({
@@ -38,17 +37,22 @@ export default function ProcessResources() {
   });
   const [expandedParticipants, setExpandedParticipants] = useState<Set<number>>(new Set());
 
-  // Get processId from localStorage
+  // La URL tiene prioridad para la identidad. Un nombre cacheado puede ser de otra área.
   useEffect(() => {
     const selectedProcessId = getProcessIdFromSession()?.toString();
-    const selectedProcessName = localStorage.getItem("selectedProcessName");
     if (selectedProcessId) {
       setProcessId(parseInt(selectedProcessId));
     }
-    if (selectedProcessName) {
-      setProcessName(selectedProcessName);
-    }
   }, []);
+
+  const { data: processData, isError: isProcessError } = trpc.processMap.get.useQuery(
+    { processId: processId || 0 },
+    { enabled: processId !== null && companyId > 0 }
+  );
+  const hasProcessName = !isProcessError && processData?.id === processId
+    && processData?.companyId === companyId && Boolean(processData?.name?.trim());
+  const processName = hasProcessName ? processData!.name
+    : isProcessError || processData !== undefined ? "Nombre no disponible" : "Cargando nombre del proceso...";
 
   // El proceso seleccionado conserva su id operativo; Recursos y Participantes
   // se almacenan por caracterización. Se resuelve la relación antes de consultar.
@@ -59,10 +63,12 @@ export default function ProcessResources() {
   const processCharacterizationId = resolvedCharacterization?.id || processId || 0;
 
   // Fetch participants from database
-  const { data: participantsList = [] } = trpc.processParticipants.list.useQuery(
+  const participantsQuery = trpc.processParticipants.list.useQuery(
     { companyId, processCharacterizationId },
     { enabled: processId !== null && companyId > 0 }
   );
+  const participantsList = participantsQuery.data ?? [];
+  const participantsConfirmed = participantsQuery.isLoading !== true && participantsQuery.isError !== true;
 
   // Se usan directamente los participantes consultados para evitar ciclos de actualización.
   const participants = participantsList;
@@ -75,6 +81,13 @@ export default function ProcessResources() {
 
   // Los recursos se derivan directamente de la consulta para evitar ciclos de estado.
   const localResources = resources;
+  const currentParticipantIds = useMemo(
+    () => new Set(participants.map((participant: any) => participant.id)),
+    [participants],
+  );
+  const historicalResources = participantsConfirmed
+    ? localResources.filter((resource: any) => !currentParticipantIds.has(resource.participantId))
+    : [];
 
   const createMutation = trpc.processResources.create.useMutation({
     onSuccess: () => {
@@ -221,13 +234,19 @@ export default function ProcessResources() {
           <div className="flex gap-2">
             <Button
               className="gap-2 bg-blue-600 hover:bg-blue-700 text-white"
+              disabled={!hasProcessName || !participantsConfirmed}
               onClick={() => {
+                if (!hasProcessName || !participantsConfirmed) return;
                 try {
                   const participantGroups = participants.map(p => ({
                     participant: p,
                     resources: getResourcesForParticipant(p.id)
                   }));
-                  exportResourcesToPDF(participantGroups, processName);
+                  if (historicalResources.length > 0) {
+                    exportResourcesToPDF(participantGroups, processName, historicalResources);
+                  } else {
+                    exportResourcesToPDF(participantGroups, processName);
+                  }
                   toast.success("PDF descargado exitosamente");
                 } catch (error) {
                   toast.error("Error al descargar el PDF");
@@ -249,6 +268,23 @@ export default function ProcessResources() {
         </div>
 
         <div className="grid grid-cols-1 gap-6">
+          {participantsQuery.isLoading === true && (
+            <Card>
+              <CardContent className="pt-6">
+                <p className="text-center text-slate-600">Confirmando participantes actuales...</p>
+              </CardContent>
+            </Card>
+          )}
+          {participantsQuery.isError === true && (
+            <Card>
+              <CardContent className="pt-6">
+                <div className="flex items-center gap-3 text-amber-700">
+                  <AlertCircle size={20} />
+                  <p>No se pudo confirmar la lista de participantes actuales. Las referencias históricas no se clasifican mientras la consulta falla.</p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
           {/* Participants with Resources */}
           {participants.length === 0 ? (
             <Card>
@@ -436,6 +472,34 @@ export default function ProcessResources() {
                 </Card>
               );
             })
+          )}
+
+          {participantsConfirmed && historicalResources.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg text-amber-800">Recursos con referencia a un puesto no disponible</CardTitle>
+                <CardDescription>
+                  Se conservan literalmente como referencia histórica. No crean un puesto activo ni resuelven una asignación o responsabilidad.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {historicalResources.map((resource: any) => (
+                  <div key={resource.id} className="border border-amber-200 rounded-lg p-4 bg-amber-50">
+                    <p className="text-sm font-semibold text-slate-700">ID del recurso: <span className="font-normal">{resource.id}</span></p>
+                    <p className="text-sm font-semibold text-slate-700">ID del puesto referenciado: <span className="font-normal">{resource.participantId}</span></p>
+                    {((typeof resource.participant === 'string' ? resource.participant : resource.participant?.position) || resource.participantPosition || resource.participantName) && (
+                      <p className="text-sm text-slate-600">Etiqueta almacenada (histórica): {(typeof resource.participant === 'string' ? resource.participant : resource.participant?.position) || resource.participantPosition || resource.participantName}</p>
+                    )}
+                    <div className="mt-3 pt-3 border-t border-amber-200">
+                      <p className="font-semibold text-slate-700">Nombre del Recurso:</p>
+                      <p className="text-slate-800 whitespace-pre-wrap">{resource.resourceName ?? ''}</p>
+                      <p className="font-semibold text-slate-700 mt-3">Elementos del Recurso:</p>
+                      <p className="text-slate-600 whitespace-pre-wrap">{resource.resourceElements ?? ''}</p>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
           )}
         </div>
       </div>

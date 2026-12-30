@@ -4,7 +4,7 @@ import type { PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/prom
 import { getDatabasePool } from '../db';
 import { withoutAnnualScope } from './runtime';
 import { namespaceTable, quoteIdentifier } from './manifest';
-import { copyWorkspaceRows, prepareNamespace, incorporateProcessRows, readCompanyDataset, collectAnnualFileKeys } from './migration';
+import { copyWorkspaceRows, prepareNamespace, incorporateProcessRows, readCompanyDataset, collectAnnualFileKeys, companyOwnershipPredicate } from './migration';
 import { withAnnualCompanyLease } from './lease';
 
 export const BASE_YEAR = 2026;
@@ -184,6 +184,21 @@ export async function isFileRetained(key:string):Promise<boolean> {
 export async function listRetainedFiles(workspaceId:number):Promise<Array<{fileKey:string;reason:string}>> {
   return withAnnualBaseConnection(c=>annualRows(c,'SELECT fileKey,reason FROM annualFileRetentions WHERE workspaceId=? ORDER BY id',[workspaceId]));
 }
+async function historicalScalarOverview(c:PoolConnection,workspace:AnnualWorkspaceRecord) {
+  const result:Array<{table:string;childId:number;column:string;parentTable:string;parentId:number;sourceYear:number;targetYear:number}>=[];
+  if (workspace.storage!=='namespace') return result;
+  for (const [table,column,parentTable] of [['processResources','participantId','processParticipants'],['linkedCommitments','processId','processes']]) {
+    const candidates=await annualRows(c,`SELECT r.id,r.${quoteIdentifier(column)} parentId,l.referenceJson FROM ${quoteIdentifier(namespaceTable(workspace.id,table))} r JOIN annualEntityLineage l ON l.workspaceId=? AND l.tableName=? AND l.entityId=r.id LEFT JOIN ${quoteIdentifier(namespaceTable(workspace.id,parentTable))} p ON p.id=r.${quoteIdentifier(column)} WHERE p.id IS NULL AND l.referenceJson IS NOT NULL AND ${companyOwnershipPredicate(workspace,table)}`,[workspace.id,table]);
+    for (const row of candidates) {
+      let metadata:any;
+      try { metadata=typeof row.referenceJson==='string'?JSON.parse(row.referenceJson):row.referenceJson; } catch { continue; }
+      const historical=metadata?.historicalScalarReferences;
+      if (historical?.version!==1 || historical.status!=='pending-reference' || !Array.isArray(historical.references)) continue;
+      for (const ref of historical.references) if (ref.companyId===workspace.companyId && ref.targetWorkspaceId===workspace.id && ref.targetYear===workspace.year && ref.table===table && ref.childId===Number(row.id) && ref.column===column && ref.parentTable===parentTable && ref.parentId===Number(row.parentId) && Number.isInteger(ref.sourceYear) && ref.sourceYear>=BASE_YEAR && ref.sourceYear<workspace.year) result.push({table,childId:Number(row.id),column,parentTable,parentId:Number(row.parentId),sourceYear:ref.sourceYear,targetYear:workspace.year});
+    }
+  }
+  return result.sort((a,b)=>a.table.localeCompare(b.table)||a.childId-b.childId);
+}
 export async function getAnnualOverview(companyId:number,year:number) {
   const workspace = await getWorkspaceForScope(companyId,year);
   return withAnnualBaseConnection(async c=> {
@@ -194,7 +209,8 @@ export async function getAnnualOverview(companyId:number,year:number) {
     const origins = await annualRows(c,`SELECT t.id,l.sourceYear FROM ${quoteIdentifier(trainingTable)} t LEFT JOIN annualEntityLineage l ON l.workspaceId=? AND l.tableName='companyTrainings' AND l.entityId=t.id WHERE t.companyId=?`,[workspace.id,companyId]);
     const trainingOrigins:Record<number,number> = {};
     for (const row of origins) trainingOrigins[Number(row.id)] = row.sourceYear === null ? year : Number(row.sourceYear);
-    return {workspace,processes:result,incorporatedCount:result.filter(p=>p.status==='incorporated').length,totalCount:result.length,trainingOrigins};
+    const historicalScalarReferences=await historicalScalarOverview(c,workspace);
+    return {workspace,processes:result,incorporatedCount:result.filter(p=>p.status==='incorporated').length,totalCount:result.length,trainingOrigins,historicalScalarReferences};
   });
 }
 /** Read-only historical panel; never copied into the destination indicators. */

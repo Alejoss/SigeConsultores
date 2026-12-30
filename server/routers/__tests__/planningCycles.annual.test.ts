@@ -198,6 +198,68 @@ describe('planningCycles annual safety', () => {
     expect(writes[1].data.decision).toBe('pending');
     expect(JSON.parse(writes[1].data.sourcePayloadJson).annualSource).toEqual(newSnapshot);
   });
+  it('refreshes an exact linked commitment snapshot without writing business resources and is idempotent', async () => {
+    const source2026 = { ...source, id: 1, companyId: 1, year: 2026 };
+    const activity = scheduleActivity({
+      id: 'linked-commitment:390', type: 'linked_commitment', action: 'Compromiso 390',
+      badge: 'Compromiso', element: 'Compromiso vinculado', completionPercentage: 0,
+      completed: false, navigation: { destination: 'linked_commitment', commitmentId: 390 },
+    });
+    const changedActivity = {
+      ...activity, completionPercentage: 100, completed: true,
+    };
+    const oldAnnualSource = {
+      workspaceId: 1, year: 2026,
+      commitment: { id: 390, status: 'pending', completedAt: null },
+      reference: { workspaceId: 1, year: 2026, sourceType: 'own' }, evidence: [],
+    };
+    const newAnnualSource = {
+      workspaceId: 1, year: 2026,
+      commitment: { id: 390, status: 'completed', completedAt: '2026-12-20T00:00:00.000Z' },
+      reference: { workspaceId: 1, year: 2026, sourceType: 'own' }, evidence: [],
+    };
+    const prior = priorDecision(activity, {
+      itemType: 'linked_commitment', completionPercent: '0.00',
+      sourcePayloadJson: JSON.stringify({ source: 'consolidated_schedule', activity, annualSource: oldAnnualSource }),
+    });
+    const unchanged = priorDecision(scheduleActivity({ id: 'objective-task-b', action: 'Unchanged task' }), {
+      id: 10, decision: 'close', decisionNote: 'Keep unchanged',
+    });
+    const unchangedBefore = structuredClone(unchanged);
+    const originalSource = structuredClone(source2026);
+    vi.mocked(getWorkspaceForScope).mockResolvedValue(source2026);
+    vi.mocked(additionalActivitySnapshot).mockResolvedValue(newAnnualSource);
+    const first = mockRefresh([changedActivity, scheduleActivity({ id: 'objective-task-b', action: 'Unchanged task' })], [prior, unchanged]);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .toMatchObject({ created: false, itemCount: 1, addedCount: 0, updatedCount: 1 });
+    expect(first.writes.map(w => [w.type, w.table])).toEqual([
+      ['update', 'planningCycles'], ['update', 'planningCycleDecisions'],
+    ]);
+    expect(first.writes[0].data).toEqual({ status: 'in_review', managerApprovalStatus: 'pending',
+      managerReviewedByAccountId: null, managerReviewedAt: null, managerReviewNote: null });
+    expect(first.writes[1].data).toMatchObject({
+      itemType: 'linked_commitment', title: 'Compromiso 390', completionPercent: '100.00', decision: 'pending',
+      decisionNote: null, decidedByAccountId: null, decidedAt: null,
+    });
+    expect(first.writes[1].data).not.toHaveProperty('id');
+    expect(prior).toMatchObject({ id: 9, sourceItemKey: 'schedule:linked-commitment:390', sourceCycleId: 10 });
+    expect(new MySqlDialect().sqlToQuery(first.writes[1].predicate).params).toEqual([prior.id, preparedCycle.id]);
+    expect(JSON.parse(first.writes[1].data.sourcePayloadJson).activity).toEqual(JSON.parse(JSON.stringify(changedActivity)));
+    expect(JSON.parse(first.writes[1].data.sourcePayloadJson).annualSource).toEqual(newAnnualSource);
+    expect(unchanged).toEqual(unchangedBefore);
+    expect(source2026).toEqual(originalSource);
+    expect(first.writes.every(w => ['planningCycles', 'planningCycleDecisions'].includes(w.table))).toBe(true);
+
+    const refreshed = {
+      ...prior, completionPercent: '100.00',
+      sourcePayloadJson: JSON.stringify({ source: 'consolidated_schedule', activity: changedActivity, annualSource: newAnnualSource }),
+    };
+    const second = mockRefresh([changedActivity, scheduleActivity({ id: 'objective-task-b', action: 'Unchanged task' })], [refreshed, unchanged]);
+    expect(await planningCyclesRouter.createCaller(ctx).prepareDraft({ companyId: 1, processId: 3, targetYear: 2027 }))
+      .toMatchObject({ created: false, itemCount: 0, addedCount: 0, updatedCount: 0 });
+    expect(second.writes).toEqual([]);
+    expect(second.db.transaction).toHaveBeenCalledTimes(1);
+  });
   it.each(['candidates', 'prior decisions', 'cross-type candidates', 'cross-type prior decisions'])
     ('rejects duplicate %s before changing snapshots or approval', async (kind) => {
       const activity = scheduleActivity();

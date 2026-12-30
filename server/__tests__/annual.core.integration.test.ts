@@ -20,7 +20,7 @@ const suite = describe;
 const C=998710001, OTHER=998710002, P=998710011, P2=998710012, EMPTY=998710013, ROW=998710201;
 const actor={role:'admin',accountId:998710021};
 const sourceTables=['companyInfo','policies','policyObjectives','strategicObjectives','strategicObjectiveMeasurementConfigs','strategicObjectiveMeasurements','processCharacterizations','processParticipants','processParticipantCompetencies','processResources','companyFODAs','companyFODASelections','participantWorkerAssignments','participantWorkerKpis','payrollEmployees','audits','operationalFindings','operationalFindingTasks','linkedCommitments','linkedCommitmentEvidence','companyCompliances','companyTrainings','trainingBackups','managementPrograms','programActions','programActionBaselines','inspections','processTacticalObjectives','processFODA','stakeholders','criticalityMatrix','documents'];
-const fixtureIds:Record<string,number[]>={accounts:[actor.accountId],companies:[C,OTHER],processes:[P,P2,EMPTY],...Object.fromEntries(sourceTables.map(t=>[t,[ROW]])),linkedCommitments:[ROW,ROW+1],linkedCommitmentEvidence:[ROW,ROW+1]};
+const fixtureIds:Record<string,number[]>={accounts:[actor.accountId],companies:[C,OTHER],processes:[P,P2,EMPTY],...Object.fromEntries(sourceTables.map(t=>[t,[ROW]])),processResources:[ROW,ROW+2],linkedCommitments:[ROW,ROW+1,ROW+2],linkedCommitmentEvidence:[ROW,ROW+1]};
 fixtureIds.policies=[ROW,ROW+602];
 fixtureIds.policyObjectives=[ROW,ROW+600,ROW+601]; // +600 deliberately does not exist.
 fixtureIds.processParticipants=[ROW,ROW+50];
@@ -98,6 +98,7 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
       const existing=await q(`SELECT id FROM ${quoteIdentifier(table)} WHERE id IN (${ids.map(()=>'?').join(',')})`,ids);
       if (existing.length) throw new Error(`Core fixtures already exist in ${table}: do not overwrite`);
     }
+    for (const [table,id] of [['processes',ROW+500],['processParticipants',ROW+501]] as const) if ((await q(`SELECT id FROM ${quoteIdentifier(table)} WHERE id=?`,[id])).length) throw new Error(`Missing-parent fixture ${table}:${id} already exists; do not overwrite`);
     const workspaces=await q('SELECT id FROM annualWorkspaces WHERE companyId IN (?,?)',[C,OTHER]);
     if (workspaces.length) throw new Error('Core fixture company workspaces already exist; do not overwrite');
     const decisions=await q('SELECT id FROM planningCycleDecisions WHERE targetCycleId IN (?,?)',[ROW,ROW+100]);
@@ -123,6 +124,7 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await seed('operationalFindingTasks','INSERT INTO operationalFindingTasks(id,companyId,findingId,closureTask,referenceResponsible,targetDate) VALUES(?,?,?,?,?,?)',[ROW,C,ROW,'Second historical closure','Other responsible','2026-12-12']);
     await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'completed')",[ROW,C,P,ROW,ROW,'Historical audit binding'],[ROW]);
     await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'completed')",[ROW+1,C,P,ROW,-ROW,'Second historical audit binding'],[ROW+1]);
+    await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'pending')",[ROW+2,C,ROW+500,ROW,ROW,'Historical reference with missing process'],[ROW+2]);
     await seed('linkedCommitmentEvidence','INSERT INTO linkedCommitmentEvidence(id,linkedCommitmentId,companyId,fileName,fileKey,fileUrl,mimeType) VALUES(?,?,?,?,?,?,\'application/pdf\')',[ROW,ROW,C,'fixture.pdf','uploads/annual-test/shared.pdf','/fixture'],[ROW]);
     await seed('linkedCommitmentEvidence','INSERT INTO linkedCommitmentEvidence(id,linkedCommitmentId,companyId,fileName,fileKey,fileUrl,mimeType) VALUES(?,?,?,?,?,?,\'application/pdf\')',[ROW+1,ROW+1,C,'second.pdf','uploads/annual-test/task.pdf','/second'],[ROW+1]);
     await seed('companyCompliances',"INSERT INTO companyCompliances(id,companyId,requirement,obligationType,completed,completedMonths,evidencePdfKey) VALUES(?,?,?,'Legal','SI','1,2',?)",[ROW,C,'All corporate compliance','uploads/annual-test/compliance.pdf']);
@@ -203,6 +205,7 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await seed('processParticipants','INSERT INTO processParticipants(id,processCharacterizationId,position,orderIndex) VALUES(?,?,?,0)',[ROW+50,EMPTY,'Late other-area position'],[ROW+50]);
     await seed('processParticipantCompetencies',"INSERT INTO processParticipantCompetencies(id,processParticipantId,name,competencyType,competencyLevel) VALUES(?,?,?,'tecnica','avanzado')",[ROW+50,ROW+50,'Late exact competency'],[ROW+50]);
     await seed('processResources','INSERT INTO processResources(id,processCharacterizationId,participantId,resourceType,resourceName,orderIndex) VALUES(?,?,?,?,?,0)',[ROW,ROW,ROW+50,'Human','Cross-area late resource'],[ROW]);
+    await seed('processResources','INSERT INTO processResources(id,processCharacterizationId,participantId,participant,resourceType,resourceName,resourceElements,orderIndex) VALUES(?,?,?,?,?,?,?,1)',[ROW+2,ROW,ROW+501,'Old non-current position','EPP','Retained historical EPP','Element one\nElement two'],[ROW+2]);
     await seed('companyFODAs',"INSERT INTO companyFODAs(id,companyId,type,description,processId,isCustom) VALUES(?,?,'Fortaleza',?,?,0)",[ROW+50,C,'Original 2026 corporate text',P],[ROW+50]);
     await seed('companyFODASelections',"INSERT INTO companyFODASelections(id,companyId,processId,type,originalText,isSelected,companyFODAId) VALUES(?,?,?,'Fortaleza',?,1,?)",[ROW+50,C,P,'Original 2026 selected text',ROW+50],[ROW+50]);
     const corporate=quoteIdentifier(namespaceTable(target.id,'companyFODAs'));
@@ -329,6 +332,30 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     } finally {
       await q(`DELETE FROM ${participantTable} WHERE id=?`,[ROW+50]);
     }
+    // Orphan resources and corporate process references are conserved, never
+    // satisfied by a foreign parent, forged lineage, or a native destination row.
+    const commitmentTable=quoteIdentifier(namespaceTable(target.id,'linkedCommitments'));
+    const [originalCommitment]=await q('SELECT * FROM linkedCommitments WHERE id=?',[ROW+2]);
+    const [savedLineage]=await q("SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName='linkedCommitments' AND entityId=?",[target.id,ROW+2]);
+    await q("UPDATE annualEntityLineage SET referenceJson=? WHERE id=?",[JSON.stringify({keep:'Existing metadata intact'}),savedLineage.id]);
+    await q("INSERT INTO processes(id,companyId,name,processType) VALUES(?,?,?,'soporte')",[ROW+500,OTHER,'Foreign missing-ID fixture']);
+    try {
+      await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/fuera del alcance/);
+      expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    } finally { await q('DELETE FROM processes WHERE id=? AND companyId=?',[ROW+500,OTHER]); }
+    await q('INSERT INTO processParticipants(id,processCharacterizationId,position,orderIndex) VALUES(?,?,?,0)',[ROW+501,P2,'Foreign missing participant']);
+    try { await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/fuera del alcance/); }
+    finally { await q('DELETE FROM processParticipants WHERE id=? AND processCharacterizationId=?',[ROW+501,P2]); }
+    await q('UPDATE annualEntityLineage SET sourceHash=? WHERE id=?',['forged',savedLineage.id]);
+    try { await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/sourceHash/); }
+    finally { await q('UPDATE annualEntityLineage SET sourceHash=? WHERE id=?',[savedLineage.sourceHash,savedLineage.id]); }
+    await q(`INSERT INTO ${commitmentTable}(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'pending')`,[ROW+3,C,ROW+500,ROW,-ROW,'Native orphan must not be adopted']);
+    try { await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/lineage ausente/); }
+    finally { await q(`DELETE FROM ${commitmentTable} WHERE id=? AND companyId=?`,[ROW+3,C]); }
+    expect(await q(`SELECT * FROM ${commitmentTable} WHERE id=?`,[ROW+2])).toEqual([originalCommitment]);
+    expect(await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processResources'))} WHERE id=?`,[ROW+2])).toEqual([]);
+    expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    expect(await sourceDigest()).toBe(beforeHash);
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).toEqual({alreadyIncorporated:false});
     expect(await q(`SELECT * FROM ${assignmentTable} WHERE id=?`,[ROW])).toEqual([preservedAssignment]);
     expect((await q(`SELECT year,participantWorkerAssignmentId FROM ${quoteIdentifier(namespaceTable(target.id,'participantWorkerKpis'))} WHERE id=?`,[ROW]))[0]).toEqual({year:2027,participantWorkerAssignmentId:ROW});
@@ -368,6 +395,14 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     const [lineage]=await q("SELECT sourceDecisionIdsJson FROM annualEntityLineage WHERE workspaceId=? AND tableName='processFODA' AND entityId=?",[target.id,ROW]);
     const migratedDecisions=await q("SELECT id FROM planningCycleDecisions WHERE targetCycleId=? AND itemType='otg' AND decision='migrate' ORDER BY id",[ROW]);
     expect(JSON.parse(lineage.sourceDecisionIdsJson).sort()).toEqual(migratedDecisions.map((d:any)=>d.id).sort());
+    expect(await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processResources'))} WHERE id=?`,[ROW+2])).toEqual(await q('SELECT * FROM processResources WHERE id=?',[ROW+2]));
+    expect(await q(`SELECT * FROM ${commitmentTable} WHERE id=?`,[ROW+2])).toEqual([originalCommitment]);
+    const [historicalLineage]=await q('SELECT referenceJson FROM annualEntityLineage WHERE id=?',[savedLineage.id]);
+    expect(JSON.parse(historicalLineage.referenceJson)).toMatchObject({keep:'Existing metadata intact',historicalScalarReferences:{version:1,status:'pending-reference',references:[{companyId:C,table:'linkedCommitments',childId:ROW+2,parentId:ROW+500,sourceYear:2026,targetYear:2027}]}});
+    const overview=await getAnnualOverview(C,2027);
+    expect(overview.historicalScalarReferences).toEqual(expect.arrayContaining([expect.objectContaining({table:'processResources',childId:ROW+2,parentId:ROW+501}),expect.objectContaining({table:'linkedCommitments',childId:ROW+2,parentId:ROW+500})]));
+    expect(await q(`SELECT id FROM ${quoteIdentifier(namespaceTable(target.id,'processes'))} WHERE id=?`,[ROW+500])).toEqual([]);
+    expect(await q(`SELECT id FROM ${participantTable} WHERE id=?`,[ROW+501])).toEqual([]);
     const [gpi]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'criticalityMatrix'))}`);expect(gpi.implementationStatus).toBe(0);expect(gpi.completionPercentage).toBe(0);
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).toEqual({alreadyIncorporated:true});
     expect(await sourceDigest()).toBe(beforeHash);

@@ -16,7 +16,18 @@ interface ParticipantGroup {
   resources: Resource[];
 }
 
-export const exportResourcesToPDF = (participantGroups: ParticipantGroup[], processName: string) => {
+interface HistoricalResource extends Resource {
+  participantId: number | null;
+  participant?: string | { position?: string | null } | null;
+  participantPosition?: string | null;
+  participantName?: string | null;
+}
+
+export const exportResourcesToPDF = (
+  participantGroups: ParticipantGroup[],
+  processName: string,
+  historicalResources: HistoricalResource[] = [],
+) => {
   try {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -135,6 +146,22 @@ export const exportResourcesToPDF = (participantGroups: ParticipantGroup[], proc
 
       yPosition += 4;
     });
+
+    if (historicalResources.length > 0) {
+      addSectionTitle('RECURSOS CON PUESTO NO DISPONIBLE', [180, 83, 9]);
+      addFieldTable([['Estado', 'Referencia histórica conservada; no crea un puesto activo ni resuelve su asignación o responsabilidad.']]);
+      addSeparator();
+      historicalResources.forEach((resource, resourceIdx) => {
+        addResourceHeader(resourceIdx + 1, resource.resourceName || resource.resourceType || 'Recurso', [180, 83, 9]);
+        addFieldTable([
+          ['ID del recurso', String(resource.id ?? '')],
+          ['ID del puesto referenciado', resource.participantId == null ? 'Sin identificador' : String(resource.participantId)],
+          ['Etiqueta histórica', (typeof resource.participant === 'string' ? resource.participant : resource.participant?.position) || resource.participantPosition || resource.participantName || ''],
+          ['Elementos del Recurso', resource.resourceElements || ''],
+        ]);
+        addSeparator();
+      });
+    }
 
     // Save the PDF
     const fileName = `Recursos_${processName}_${new Date().toLocaleDateString('es-ES')}.pdf`;
