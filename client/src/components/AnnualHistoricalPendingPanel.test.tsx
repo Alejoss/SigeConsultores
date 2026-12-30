@@ -46,6 +46,8 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   close: vi.fn(),
   incorporate: vi.fn(),
+  reviewPreparation: vi.fn(),
+  recoverPreparation: vi.fn(),
   invalidate: vi.fn(),
   leader: null as { companyId: number; processId: number } | null,
   inspectionRows: [] as unknown[],
@@ -124,6 +126,12 @@ vi.mock("@/lib/trpc", () => ({
       },
       create: {
         useMutation: () => ({ mutateAsync: mocks.create, isPending: false }),
+      },
+      reviewPreparation: {
+        useQuery: () => ({ data: undefined, isFetching: false, refetch: mocks.reviewPreparation }),
+      },
+      recoverPreparation: {
+        useMutation: () => ({ mutateAsync: mocks.recoverPreparation, isPending: false }),
       },
       close: {
         useMutation: () => ({ mutateAsync: mocks.close, isPending: false }),
@@ -639,6 +647,8 @@ describe("AnnualHistoricalPendingPanel · contrato anual histórico", () => {
     expect(mocks.resolve).not.toHaveBeenCalled();
     expect(mocks.close).not.toHaveBeenCalled();
     expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.reviewPreparation).not.toHaveBeenCalled();
+    expect(mocks.recoverPreparation).not.toHaveBeenCalled();
   });
 
   it("conserva un borrador del detailYear previo y nunca lo guarda en el nuevo año", async () => {

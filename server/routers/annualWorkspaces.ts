@@ -9,6 +9,7 @@ import {
   incorporateApprovedProcess, closeAnnualWorkspace, listHistoricalPendings,
 } from '../annual/store';
 import type { AnnualActor } from '../annual/store';
+import { reviewAnnualPreparation, recoverAnnualPreparation } from '../annual/recovery';
 const companyInput = z.object({ companyId:z.number().int().positive() });
 const yearInput = companyInput.extend({year:z.number().int().min(BASE_YEAR).max(2100)});
 export const annualStrategyInput = z.object({purpose:z.boolean(),mission:z.boolean(),vision:z.boolean(),values:z.boolean(),policy:z.boolean(),strategicObjectives:z.boolean()}).strict();
@@ -45,6 +46,15 @@ export const annualWorkspacesRouter=router({
   create:companyPersonnelManagementProcedure.input(yearInput.extend({sourceYear:z.number().int().min(BASE_YEAR).max(2099),strategy:annualStrategyInput})).mutation(async({input,ctx})=> {
     assertSelectedCompany(input.companyId,ctx);
     return withoutAnnualScope(()=>createAnnualWorkspace({...input,actor:actor(ctx)}));
+  }),
+  reviewPreparation:companyPersonnelManagementProcedure.input(yearInput).query(async({input,ctx})=> {
+    assertSelectedCompany(input.companyId,ctx);
+    return withoutAnnualScope(()=>reviewAnnualPreparation({...input,actor:actor(ctx)}));
+  }),
+  recoverPreparation:companyPersonnelManagementProcedure.input(yearInput.extend({workspaceId:z.number().int().positive(),sourceYear:z.number().int().min(BASE_YEAR).max(2099),strategy:annualStrategyInput,proof:z.string().regex(/^[a-f0-9]{64}$/),confirmation:z.string()})).mutation(async({input,ctx})=> {
+    assertSelectedCompany(input.companyId,ctx);
+    if (input.confirmation!==`RECUPERAR ${input.year}`) throw new TRPCError({code:'BAD_REQUEST',message:`Confirmación requerida: RECUPERAR ${input.year}`});
+    return withoutAnnualScope(()=>recoverAnnualPreparation({...input,actor:actor(ctx)}));
   }),
   incorporateProcess:companyPersonnelManagementProcedure.input(yearInput.extend({processId:z.number().int().positive()})).mutation(async({input,ctx})=> {
     assertSelectedCompany(input.companyId,ctx);
