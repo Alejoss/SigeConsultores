@@ -1,5 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import type { AnnualDataset, AnnualRow } from './migration';
+import { allowsHistoricalScalarReference } from './historicalScalarReferences';
+import type { ValidatedHistoricalScalars } from './historicalScalarReferences';
 
 export type AnnualParticipantParentTable =
   | 'processParticipants'
@@ -67,6 +69,7 @@ export function collectAnnualParticipantDependencies(
   source: AnnualDataset,
   destination: AnnualDataset,
   selected: AnnualDataset,
+  historicalScalars?: ValidatedHistoricalScalars,
 ): AnnualParticipantDependencyPlan {
   const additions: AnnualDataset = new Map([
     ['processParticipants', []],
@@ -91,7 +94,7 @@ export function collectAnnualParticipantDependencies(
   const label = (ref: AnnualParticipantReference) =>
     `${ref.table}:${ref.childId}, campo ${ref.column}, ${ref.parentTable}:${ref.parentId}`;
   const reject = (ref: AnnualParticipantReference, detail: string): never => fail(
-    `${label(ref)}: ${detail}. ${ref.origin === 'destination' ? 'Es una referencia existente del año destino; la validación global puede bloquear la incorporación de cualquier área. ' : ''}${review}`,
+    `${label(ref)}: ${detail}. ${ref.origin === 'destination' && rowsAt(selected, ref.table, ref.childId).length === 0 ? 'Es una referencia existente del año destino; la validación global puede bloquear la incorporación de cualquier área. ' : ''}${review}`,
   );
   const positiveId = (row: AnnualRow, table: string, column: string): number | null => {
     const value = row[column];
@@ -186,6 +189,7 @@ export function collectAnnualParticipantDependencies(
     for (const [table, column] of directReferences) {
       for (const row of sortedRows(data, table)) {
         const ref = reference(row, table, column, 'processParticipants', origin);
+        if (ref && table === 'processResources' && allowsHistoricalScalarReference(historicalScalars, table, row, column, 'processParticipants', row[column])) continue;
         if (ref) requireParticipant(ref);
         else if (table === 'processParticipantCompetencies' || table === 'participantWorkerAssignments') {
           fail(`${table}:${row.id}, campo ${column}, participante ${String(row[column])}: falta un padre obligatorio exacto. ${review}`);

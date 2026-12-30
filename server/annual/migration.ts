@@ -14,6 +14,8 @@ import { exactOtgSnapshot, parseOtgMatrix, resetOtgExecution } from './otgActivi
 import { parseAnnualStoredFodaCategory } from './fodaJson';
 import { collectAnnualParticipantDependencies } from './participantDependencies';
 import { CORPORATE_FODA_TABLES, planCorporateFodaIdentity } from './corporateFodaIdentity';
+import { validateHistoricalScalarReferences, allowsHistoricalScalarReference, historicalScalarReferencesForRow, allHistoricalScalarReferences } from './historicalScalarReferences';
+import type { ValidatedHistoricalScalars } from './historicalScalarReferences';
 
 export type AnnualRow = Record<string,any>;
 export type AnnualDataset = Map<string,AnnualRow[]>;
@@ -173,11 +175,13 @@ function knownJsonReferences(row:AnnualRow,table:string,data:AnnualDataset,histo
 }
 /** All scalar parents must exist in the same dataset/workspace. Snapshot mode
  * keeps malformed legacy references verbatim; annual new plans never guess. */
-export function validateAnnualDependencies(data:AnnualDataset,historicalReferences:Map<number,any>=new Map(),historicalFoda:Map<number,Set<string>>=new Map()):void {
+export function validateAnnualDependencies(data:AnnualDataset,historicalReferences:Map<number,any>=new Map(),historicalFoda:Map<number,Set<string>>=new Map(),historicalScalars?:ValidatedHistoricalScalars):void {
   for (const [table,rows] of Array.from(data)) {
     const spec = MANIFEST_BY_TABLE.get(table)!;
     for (const row of rows) {
-      for (const dep of spec.parents || []) if (row[dep.column] !== null && row[dep.column] !== undefined && row[dep.column] !== 0) rowById(data,dep.table,row[dep.column]);
+      for (const dep of spec.parents || []) if (row[dep.column] !== null && row[dep.column] !== undefined && row[dep.column] !== 0) {
+        if (!allowsHistoricalScalarReference(historicalScalars,table,row,dep.column,dep.table,row[dep.column])) rowById(data,dep.table,row[dep.column]);
+      }
       if (spec.ownership?.kind==='parent') rowById(data,spec.ownership.table,row[spec.ownership.column]);
       if (spec.ownership?.kind==='process') rowById(data,'processes',row[spec.ownership.column||'processId']);
       if (spec.ownership?.kind==='characterization') {
@@ -310,6 +314,27 @@ export async function collectAnnualFileKeys(c:PoolConnection,rows:AnnualRow[],wo
   };
   for (const row of rows) await visit(row,'');
 }
+async function historicalScalarsOnConnection(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord,sourceData:AnnualDataset,destination:AnnualDataset,selected:AnnualDataset):Promise<ValidatedHistoricalScalars> {
+  const origins=new Map<number,{workspace:AnnualWorkspaceRecord;data:AnnualDataset}>([[source.year,{workspace:source,data:sourceData}]]);
+  return validateHistoricalScalarReferences({
+    companyId:target.companyId,source,target,sourceData,destination,selected,hash:annualHash,
+    loadOrigin:async(companyId,year)=> {
+      if (!origins.has(year)) {
+        const workspace=await workspaceOnConnection(c,companyId,year);
+        origins.set(year,{workspace,data:await readCompanyDataset(c,workspace)});
+      }
+      return origins.get(year)!;
+    },
+    loadLineage:(table,id)=>annualRows(c,'SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName=? AND entityId=? FOR UPDATE',[target.id,table,id]),
+    parentExists:async(workspace,table,id)=>(await annualRows(c,`SELECT id FROM ${physical(workspace,table)} WHERE id=? FOR SHARE`,[id])).length>0,
+  });
+}
+function withHistoricalScalars(reference:any,historicalScalars:ValidatedHistoricalScalars|undefined,table:string,row:AnnualRow):any {
+  const references=historicalScalarReferencesForRow(historicalScalars,table,row);
+  if (!references.length) return reference;
+  if (reference!==null && reference!==undefined && (typeof reference!=='object' || Array.isArray(reference))) fail(`Metadatos de procedencia inválidos en ${table}:${row.id}`);
+  return {...reference,historicalScalarReferences:{version:1,status:'pending-reference',references}};
+}
 async function insertAnnualRow(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord,table:string,sourceRow:AnnualRow,destinationRow:AnnualRow,reason:string,decisionIds:number[]=[],reference:unknown=null,allowPlaceholder=false):Promise<void> {
   const targetTable=physical({...target,storage:'namespace'},table);
   const [occupied] = await annualRows(c,`SELECT * FROM ${targetTable} WHERE id=? FOR UPDATE`,[destinationRow.id]);
@@ -342,12 +367,14 @@ export async function copyWorkspaceRows(c:PoolConnection,source:AnnualWorkspaceR
   const normalized:AnnualDataset=new Map(Array.from(original).map(([t,r])=>[t,r.map(copy)]));
   if (mode==='new-year') canonicalizePolicyParents(normalized,source.companyId);
   const destination=mode==='snapshot'?normalized:newYearDataset(normalized,target);
+  let historicalScalars:ValidatedHistoricalScalars|undefined;
   if (mode==='new-year') {
     const references=new Map<number,any>();
     for (const row of destination.get('linkedCommitments')||[]) if (row.sourceWorkspaceId!=null) references.set(Number(row.id),await exactCommitmentReference(c,source,row));
-    validateAnnualDependencies(destination,references);
+    historicalScalars=await historicalScalarsOnConnection(c,source,target,original,destination,destination);
+    validateAnnualDependencies(destination,references,new Map(),historicalScalars);
   }
-  for (const [table,rows] of Array.from(destination)) for (const row of rows) await insertAnnualRow(c,source,target,table,rowById(original,table,row.id),row,mode);
+  for (const [table,rows] of Array.from(destination)) for (const row of rows) await insertAnnualRow(c,source,target,table,rowById(original,table,row.id),row,mode,[],withHistoricalScalars(null,historicalScalars,table,row));
 }
 function processRows(data:AnnualDataset,table:string,processId:number):AnnualRow[] {
   const rows=data.get(table)||[];
@@ -436,7 +463,7 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
     }
     const activity=payload.activity;
     const current=currentByKey.get(decision.sourceItemKey);
-    if (payload.source!=='consolidated_schedule' || !activity?.navigation || !current || annualHash(comparableActivity(current))!==annualHash(comparableActivity(activity))) fail(`Fuente ${decision.sourceItemKey} difiere del snapshot aprobado; debe revisar, no se oculta el cambio`);
+    if (payload.source!=='consolidated_schedule' || !activity?.navigation || !current || annualHash(comparableActivity(current))!==annualHash(comparableActivity(activity))) fail(`Fuente ${decision.sourceItemKey} difiere del snapshot aprobado. En Ver preparación, pulsa Actualizar preparación, revisa la actividad cambiada, marca el proceso como listo y solicita nueva aprobación de Gerencia. Las otras decisiones y los datos del año origen se conservan; no se copia un cambio no aprobado.`);
     if (decision.itemType==='otg') {
       const nav=activity.navigation;
       if (nav.destination!=='foda') fail('Tipo OTG no coincide con navegación');
@@ -448,7 +475,7 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
     if (['linked_commitment','output_release'].includes(decision.itemType)) {
       if (activity.type!==decision.itemType || activity.navigation.destination!==decision.itemType) fail('Tipo de decisión adicional no coincide con fuente/navegación exacta');
       const snapshot=await additionalActivitySnapshot(source,current!,c);
-      if (!payload.annualSource || annualHash(snapshot)!==annualHash(payload.annualSource)) fail(`Fuente adicional ${decision.sourceItemKey} cambió desde preparación/aprobación; debe revisar el snapshot`);
+      if (!payload.annualSource || annualHash(snapshot)!==annualHash(payload.annualSource)) fail(`Fuente adicional ${decision.sourceItemKey} cambió desde preparación/aprobación. En Ver preparación, pulsa Actualizar preparación, revisa el snapshot cambiado, marca el proceso como listo y solicita nueva aprobación de Gerencia. No se modifica el año origen ni se hereda la aprobación anterior.`);
       if (decision.itemType==='linked_commitment') {
         const row=rowById(data,'linkedCommitments',activity.navigation.commitmentId);
         if (Number(row.processId)!==processId) fail('Compromiso pertenece a otro proceso');
@@ -625,7 +652,8 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   }
   // Resolve a resource/KPI's exact late parent even if its owning area remains
   // pending. Only organizational definitions are added, never the area's plan.
-  const participantPlan=collectAnnualParticipantDependencies(normalized,destination,selected);
+  const historicalScalars=await historicalScalarsOnConnection(c,source,target,data,destination,selected);
+  const participantPlan=collectAnnualParticipantDependencies(normalized,destination,selected,historicalScalars);
   for (const [table,rows] of Array.from(participantPlan.additions)) {
     selected.get(table)!.push(...rows);
     destination.get(table)!.push(...rows);
@@ -659,7 +687,20 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   const historicalReferences=new Map<number,any>();
   for (const row of destination.get('linkedCommitments')||[]) if (row.sourceWorkspaceId!=null) historicalReferences.set(Number(row.id),await exactCommitmentReference(c,target,row));
   const historicalFoda=await validatedHistoricalFodaReferences(c,source,target,data,destination,selected.get('processFODA')||[]);
-  validateAnnualDependencies(destination,historicalReferences,historicalFoda);
+  validateAnnualDependencies(destination,historicalReferences,historicalFoda,historicalScalars);
+  // Existing corporate copies remain byte-for-byte unchanged. Annotate only
+  // provenance after dependency validation, inside the incorporation transaction.
+  const annotated=new Set<string>();
+  for (const reference of allHistoricalScalarReferences(historicalScalars)) {
+    const key=`${reference.table}:${reference.childId}`;
+    if (annotated.has(key) || (selected.get(reference.table)||[]).some(row=>Number(row.id)===reference.childId)) continue;
+    annotated.add(key);
+    const row=rowById(destination,reference.table,reference.childId);
+    const lineage=await annualRows(c,'SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName=? AND entityId=? FOR UPDATE',[target.id,reference.table,reference.childId]);
+    if (lineage.length!==1 || Number(lineage[0].id)!==reference.lineageId) fail(`Procedencia histórica cambió en ${key}`);
+    const metadata=withHistoricalScalars(parseAnnualJson(lineage[0].referenceJson,`${key}.referenceJson`),historicalScalars,reference.table,row);
+    await c.query('UPDATE annualEntityLineage SET referenceJson=? WHERE id=? AND workspaceId=?',[JSON.stringify(metadata),lineage[0].id,target.id]);
+  }
   // Only exact preserved destination rows are changed, inside the incorporation
   // transaction. Source evidence/keys stay retained and referenced in lineage.
   for (const id of Array.from(resetPreservedCommitments)) {
@@ -670,7 +711,7 @@ export async function incorporateProcessRows(c:PoolConnection,source:AnnualWorks
   for (const [table,rows] of Array.from(selected)) for (const row of rows) {
     const sourceRow=mappedSourceRows.get(`${table}:${row.id}`)||rowById(data,table,row.id);
     await collectAnnualFileKeys(c,[sourceRow],source.id,`approved-source:${table}`);
-    await insertAnnualRow(c,source,target,table,sourceRow,row,'approved-process',decisionIds.get(`${table}:${row.id}`)||[],refs.get(`${table}:${row.id}`)||null,table==='processCharacterizations' || (table==='linkedCommitments' && preservedCommitments.has(Number(row.id))));
+    await insertAnnualRow(c,source,target,table,sourceRow,row,'approved-process',decisionIds.get(`${table}:${row.id}`)||[],withHistoricalScalars(refs.get(`${table}:${row.id}`)||null,historicalScalars,table,row),table==='processCharacterizations' || (table==='linkedCommitments' && preservedCommitments.has(Number(row.id))));
   }
   return annualHash({cycleId:cycle.id,managerReviewedAt:cycle.managerReviewedAt,decisions:decisions.map(d=>({id:d.id,decision:d.decision,sourcePayloadJson:d.sourcePayloadJson}))});
 }

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AnnualWorkspaces from "../AnnualWorkspaces";
-const mocks = vi.hoisted(() => ({ create: vi.fn(), incorporate: vi.fn(), close: vi.fn(), invalidate: vi.fn(), navigate: vi.fn(), manager: true, status: "open", error: null as Error | null }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), incorporate: vi.fn(), close: vi.fn(), invalidate: vi.fn(), navigate: vi.fn(), manager: true, status: "open", error: null as Error | null, historical: [] as any[] }));
 vi.mock("wouter", () => ({ useLocation: () => ["/annual-workspaces", mocks.navigate] }));
 vi.mock("@/_core/hooks/useManagerAuth", () => ({ useManagerAuth: () => ({ isManagerLogin: mocks.manager, isLoading: false }) }));
 vi.mock("@/_core/hooks/useAuth", () => ({ useAuth: () => ({ user: null, loading: false }) }));
@@ -12,13 +12,13 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
   useUtils: () => ({ annualWorkspaces: { invalidate: mocks.invalidate } }),
   annualWorkspaces: {
     list: { useQuery: () => ({ data: { workspaces: [{ id: 1, year: 2026, status: "open" }, { id: 2, year: 2027, status: "open" }] }, isLoading: false, error: null }) },
-    overview: { useQuery: () => ({ data: { workspace: { status: mocks.status }, incorporatedCount: 1, totalCount: 3, processes: [{ id: 11, name: "Proceso ya incorporado", status: "incorporated", approved: true }, { id: 12, name: "Proceso aprobado", status: "pending", approved: true }, { id: 13, name: "Proceso pendiente", status: "pending", approved: false }] }, isLoading: false, error: mocks.error }) },
+    overview: { useQuery: () => ({ data: { workspace: { status: mocks.status }, incorporatedCount: 1, totalCount: 3, historicalScalarReferences: mocks.historical, processes: [{ id: 11, name: "Proceso ya incorporado", status: "incorporated", approved: true }, { id: 12, name: "Proceso aprobado", status: "pending", approved: true }, { id: 13, name: "Proceso pendiente", status: "pending", approved: false }] }, isLoading: false, error: mocks.error }) },
     create: { useMutation: () => ({ mutateAsync: mocks.create, isPending: false }) },
     incorporateProcess: { useMutation: () => ({ mutateAsync: mocks.incorporate, isPending: false }) },
     close: { useMutation: () => ({ mutateAsync: mocks.close, isPending: false }) },
   },
 } }));
-beforeEach(() => { vi.clearAllMocks(); mocks.manager = true; mocks.status = "open"; mocks.error = null; mocks.create.mockResolvedValue({ year: 2028 }); mocks.incorporate.mockResolvedValue({ alreadyIncorporated: false }); mocks.close.mockResolvedValue({ status: "closed" }); });
+beforeEach(() => { vi.clearAllMocks(); mocks.manager = true; mocks.status = "open"; mocks.error = null; mocks.historical = []; mocks.create.mockResolvedValue({ year: 2028 }); mocks.incorporate.mockResolvedValue({ alreadyIncorporated: false }); mocks.close.mockResolvedValue({ status: "closed" }); });
 afterEach(cleanup);
 describe("Gestión anual con contrato tRPC real", () => {
   it("presenta las seis decisiones y crea sin cerrar el año fuente", async () => {
@@ -49,5 +49,14 @@ describe("Gestión anual con contrato tRPC real", () => {
   it("no presenta acciones de gestión a un jefe ni cierre/incorporación en closed", () => {
     mocks.manager = false; const first = render(<AnnualWorkspaces />); expect(screen.queryByRole("button", { name: "Crear 2027" })).toBeNull(); expect(screen.queryByRole("button", { name: "Incorporar aprobado" })).toBeNull(); first.unmount();
     mocks.manager = true; mocks.status = "closed"; render(<AnnualWorkspaces />); expect(screen.queryByRole("button", { name: "Revisar cierre" })).toBeNull(); expect(screen.getAllByRole("button", { name: "Incorporar aprobado" }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+  });
+  it("muestra las referencias históricas sin crear o reasignar padres ni modificar procesos", () => {
+    mocks.historical = [{table:"processResources",childId:91,column:"participantId",parentTable:"processParticipants",parentId:901,sourceYear:2026},{table:"linkedCommitments",childId:92,column:"processId",parentTable:"processes",parentId:902,sourceYear:2026}];
+    render(<AnnualWorkspaces />);
+    expect(screen.getByText("Referencias históricas pendientes")).toBeTruthy();
+    expect(screen.getByText(/Puesto no disponible · ID 901/)).toBeTruthy();
+    expect(screen.getByText(/Proceso no disponible · ID 902/)).toBeTruthy();
+    expect(screen.getByText(/no crean puestos ni procesos activos/)).toBeTruthy();
+    expect(mocks.create).not.toHaveBeenCalled(); expect(mocks.incorporate).not.toHaveBeenCalled(); expect(mocks.close).not.toHaveBeenCalled();
   });
 });
