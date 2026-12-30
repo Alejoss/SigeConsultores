@@ -11,6 +11,7 @@ import { getConsolidatedScheduleActivities } from '../lib/consolidatedScheduleAc
 import { assertAnnualIntegrationDatabase } from './helpers/annualTestSafety';
 import { exactOtgSnapshot } from '../annual/otgActivities';
 import { parseStoredFodaArray } from '../../shared/fodaStoredJson';
+import { additionalActivitySnapshot } from '../annual/additionalActivities';
 
 // Refuse BEFORE connecting. Never use review/source/production, even to discover data.
 assertAnnualIntegrationDatabase();
@@ -22,6 +23,7 @@ const actor={role:'admin',accountId:998710021};
 const sourceTables=['companyInfo','policies','policyObjectives','strategicObjectives','strategicObjectiveMeasurementConfigs','strategicObjectiveMeasurements','processCharacterizations','processParticipants','processParticipantCompetencies','processResources','companyFODAs','companyFODASelections','participantWorkerAssignments','participantWorkerKpis','payrollEmployees','audits','operationalFindings','operationalFindingTasks','linkedCommitments','linkedCommitmentEvidence','companyCompliances','companyTrainings','trainingBackups','managementPrograms','programActions','programActionBaselines','inspections','processTacticalObjectives','processFODA','stakeholders','criticalityMatrix','documents'];
 const fixtureIds:Record<string,number[]>={accounts:[actor.accountId],companies:[C,OTHER],processes:[P,P2,EMPTY],...Object.fromEntries(sourceTables.map(t=>[t,[ROW]])),processResources:[ROW,ROW+2],linkedCommitments:[ROW,ROW+1,ROW+2],linkedCommitmentEvidence:[ROW,ROW+1]};
 fixtureIds.policies=[ROW,ROW+602];
+fixtureIds.linkedCommitmentEvidence=[ROW,ROW+1,ROW+40];
 fixtureIds.policyObjectives=[ROW,ROW+600,ROW+601]; // +600 deliberately does not exist.
 fixtureIds.processParticipants=[ROW,ROW+50];
 fixtureIds.processParticipantCompetencies=[ROW+50];
@@ -31,6 +33,7 @@ const historicalStrength={id:'strength-old',fodaElementId:'historical-stable',st
 const createdRows=new Map<string,number[]>();
 const createdWorkspaceIds:number[]=[];
 let base:any,target:any;
+let initialSourceCommitment:any,preservedOldCommitment:any,preservedOldEvidence:any;
 let beforeHash='';
 let pool:ReturnType<typeof createPool>;
 const q=async(sql:string,args:any[]=[])=> { const [rows]=await pool.query(sql,args);return rows as any; };
@@ -122,7 +125,7 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await seed('audits','INSERT INTO audits(id,companyId,managementSystem,auditDate,closuresMajorNC) VALUES(?,?,?,?,?)',[ROW,C,'System','2026-04-01',2]);
     await seed('operationalFindings',"INSERT INTO operationalFindings(id,companyId,sourceType,sourceId,classification,finding,closureTask,completed) VALUES(?,?,'audit',?,'major_nc',?,?,1)",[ROW,C,ROW,'Historical finding','Historical closure']);
     await seed('operationalFindingTasks','INSERT INTO operationalFindingTasks(id,companyId,findingId,closureTask,referenceResponsible,targetDate) VALUES(?,?,?,?,?,?)',[ROW,C,ROW,'Second historical closure','Other responsible','2026-12-12']);
-    await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'completed')",[ROW,C,P,ROW,ROW,'Historical audit binding'],[ROW]);
+    await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'pending')",[ROW,C,P,ROW,ROW,'Historical audit binding'],[ROW]);
     await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'completed')",[ROW+1,C,P,ROW,-ROW,'Second historical audit binding'],[ROW+1]);
     await seed('linkedCommitments',"INSERT INTO linkedCommitments(id,companyId,processId,sourceType,sourceId,sourceSubId,kind,title,status) VALUES(?,?,?,'audit_finding',?,?,'action',?,'pending')",[ROW+2,C,ROW+500,ROW,ROW,'Historical reference with missing process'],[ROW+2]);
     await seed('linkedCommitmentEvidence','INSERT INTO linkedCommitmentEvidence(id,linkedCommitmentId,companyId,fileName,fileKey,fileUrl,mimeType) VALUES(?,?,?,?,?,?,\'application/pdf\')',[ROW,ROW,C,'fixture.pdf','uploads/annual-test/shared.pdf','/fixture'],[ROW]);
@@ -226,17 +229,50 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     await q(`UPDATE ${quoteIdentifier(namespaceTable(target.id,'participantWorkerAssignments'))} SET processParticipantId=?,payrollEmployeeId=? WHERE id=?`,[ROW+70,ROW+70,ROW]);
     beforeHash=await sourceDigest();
   });
+  it('keeps the original corporate copy while synthetic 2026 completion and new evidence are reviewed later',async()=> {
+    const commitments=quoteIdentifier(namespaceTable(target.id,'linkedCommitments'));
+    const evidence=quoteIdentifier(namespaceTable(target.id,'linkedCommitmentEvidence'));
+    [initialSourceCommitment]=await q('SELECT * FROM linkedCommitments WHERE id=?',[ROW]);
+    [preservedOldCommitment]=await q(`SELECT * FROM ${commitments} WHERE id=?`,[ROW]);
+    [preservedOldEvidence]=await q(`SELECT * FROM ${evidence} WHERE id=?`,[ROW]);
+    expect(preservedOldCommitment).toEqual(initialSourceCommitment);
+    expect(preservedOldCommitment).toMatchObject({status:'pending',dueDate:null,notes:null,completedAt:null});
+    const [lineage]=await q("SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName='linkedCommitments' AND entityId=?",[target.id,ROW]);
+    expect(lineage).toMatchObject({workspaceId:target.id,tableName:'linkedCommitments',entityId:ROW,sourceWorkspaceId:base.id,sourceYear:2026,sourceTableName:'linkedCommitments',sourceEntityId:ROW,reason:'new-year',sourceHash:annualHash(initialSourceCommitment),destinationHash:annualHash(preservedOldCommitment)});
+    expect(lineage.sourceHash).toBe(lineage.destinationHash);
+    // Only this owned synthetic TEST source changes; no incorporation is done here.
+    await q("UPDATE linkedCommitments SET dueDate='2026-11-27',status='pending' WHERE id=? AND companyId=?",[ROW,C]);
+    const pending=await runInAnnualScope(base,()=>getConsolidatedScheduleActivities(P));
+    expect(pending.find(a=>a.navigation.destination==='linked_commitment' && a.navigation.commitmentId===ROW)).toMatchObject({completed:'NO',completionPercentage:0});
+    await q("UPDATE linkedCommitments SET status='completed',completedAt='2026-11-27 12:00:00',notes='Reviewed synthetic source completion',description='Reviewed definition after annual creation' WHERE id=? AND companyId=?",[ROW,C]);
+    expect(await q('SELECT id FROM linkedCommitmentEvidence WHERE id=?',[ROW+40])).toEqual([]);
+    await seed('linkedCommitmentEvidence','INSERT INTO linkedCommitmentEvidence(id,linkedCommitmentId,companyId,fileName,fileKey,fileUrl,mimeType) VALUES(?,?,?,?,?,?,\'application/pdf\')',[ROW+40,ROW,C,'reviewed-new.pdf','uploads/annual-test/reviewed-new.pdf','/reviewed-new'],[ROW+40]);
+    await q('UPDATE linkedCommitmentEvidence SET fileName=?,fileSizeBytes=? WHERE id=? AND companyId=?',['reviewed-original.pdf',240,ROW,C]);
+    const completed=await runInAnnualScope(base,()=>getConsolidatedScheduleActivities(P));
+    const activity=completed.find(a=>a.navigation.destination==='linked_commitment' && a.navigation.commitmentId===ROW)!;
+    expect(activity).toMatchObject({completed:'SI',completionPercentage:100});
+    const snapshot=await additionalActivitySnapshot(base,activity);
+    expect(snapshot.commitment).toMatchObject({id:ROW,status:'completed',notes:'Reviewed synthetic source completion'});
+    expect(snapshot.evidence.map((e:any)=>e.id)).toEqual([ROW,ROW+40]);
+    expect(await q(`SELECT * FROM ${commitments} WHERE id=?`,[ROW])).toEqual([preservedOldCommitment]);
+    expect(await q(`SELECT * FROM ${evidence} WHERE linkedCommitmentId=? ORDER BY id`,[ROW])).toEqual([preservedOldEvidence]);
+    expect(await q('SELECT * FROM annualEntityLineage WHERE id=?',[lineage.id])).toEqual([lineage]);
+    expect(annualHash(snapshot.commitment)).not.toBe(lineage.sourceHash);
+    expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    beforeHash=await sourceDigest();
+  });
   it('requires actual ready+approved cycle then selects exact OTE task, OTG row and GPI with reset',async()=> {
     await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(/ready/);
     await seed('planningCycles',"INSERT INTO planningCycles(id,companyId,processId,cycleYear,status,managerApprovalStatus,managerReviewedAt) VALUES(?,?,?,2027,'ready','approved',CURRENT_TIMESTAMP)",[ROW,C,P],[ROW]);
     const activities=await runInAnnualScope(base,()=>getConsolidatedScheduleActivities(P));
     const [sourceFoda]=await q('SELECT * FROM processFODA WHERE id=?',[ROW]);
     for (const [i,a] of activities.entries()) {
-      if (!['objective','foda','stakeholder','compliance'].includes(a.type)) continue;
+      if (!['objective','foda','stakeholder','compliance','linked_commitment'].includes(a.type)) continue;
       if (a.navigation.destination==='foda' && a.navigation.fodaActionId!==undefined) continue;
-      const type={objective:'ote',foda:'otg',stakeholder:'stakeholder_action',compliance:'compliance'}[a.type as 'objective'];
+      const type={objective:'ote',foda:'otg',stakeholder:'stakeholder_action',compliance:'compliance',linked_commitment:'linked_commitment'}[a.type as 'objective'];
       const migrate=!a.action.includes('Do not') && !a.action.includes('Close');
-      await seed('planningCycleDecisions','INSERT INTO planningCycleDecisions(id,targetCycleId,itemType,sourceItemKey,title,sourcePayloadJson,decision) VALUES(?,?,?,?,?,?,?)',[ROW+i,ROW,type,`schedule:${a.id}`,a.action,JSON.stringify({source:'consolidated_schedule',activity:a}),migrate?'migrate':'close'],[ROW+i]);
+      const payload={source:'consolidated_schedule',activity:a,...(a.type==='linked_commitment'?{annualSource:await additionalActivitySnapshot(base,a)}:{})};
+      await seed('planningCycleDecisions','INSERT INTO planningCycleDecisions(id,targetCycleId,itemType,sourceItemKey,title,sourcePayloadJson,decision) VALUES(?,?,?,?,?,?,?)',[ROW+i,ROW,type,`schedule:${a.id}`,a.action,JSON.stringify(payload),migrate?'migrate':'close'],[ROW+i]);
     }
     // The legacy general approval never contained the nested tasks. Reject it
     // with actionable instructions and leave BOTH workspaces untouched.
@@ -356,7 +392,180 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     expect(await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'processResources'))} WHERE id=?`,[ROW+2])).toEqual([]);
     expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
     expect(await sourceDigest()).toBe(beforeHash);
+    // A fresh ready+approved preparation now describes the changed 2026 source,
+    // not the corporate row/evidence originally preserved when 2027 was created.
+    const evidenceTable=quoteIdentifier(namespaceTable(target.id,'linkedCommitmentEvidence'));
+    const [approvedSourceCommitment]=await q('SELECT * FROM linkedCommitments WHERE id=?',[ROW]);
+    const [approvedSourceEvidence]=await q('SELECT * FROM linkedCommitmentEvidence WHERE id=?',[ROW]);
+    const [commitmentDecision]=await q("SELECT * FROM planningCycleDecisions WHERE targetCycleId=? AND itemType='linked_commitment' AND sourceItemKey=?",[ROW,`schedule:linked-commitment-${ROW}`]);
+    const approvedAdditional=JSON.parse(commitmentDecision.sourcePayloadJson).annualSource;
+    expect(annualHash(approvedAdditional.commitment)).toBe(annualHash(approvedSourceCommitment));
+    expect(approvedAdditional.evidence.map((e:any)=>e.id)).toEqual([ROW,ROW+40]);
+    const [currentCycle]=await q('SELECT * FROM planningCycles WHERE id=?',[ROW]);
+    expect(currentCycle).toMatchObject({status:'ready',managerApprovalStatus:'approved'});
+    expect(currentCycle.preparedAt).not.toBeNull();
+    expect(new Date(currentCycle.preparedAt).getTime()).toBeLessThanOrEqual(new Date(currentCycle.managerReviewedAt).getTime());
+    const [commitmentLineage]=await q("SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName='linkedCommitments' AND entityId=?",[target.id,ROW]);
+    const [evidenceLineage]=await q("SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName='linkedCommitmentEvidence' AND entityId=?",[target.id,ROW]);
+    expect(commitmentLineage.sourceHash).toBe(annualHash(initialSourceCommitment));
+    expect(commitmentLineage.destinationHash).toBe(annualHash(preservedOldCommitment));
+    expect(evidenceLineage).toMatchObject({workspaceId:target.id,tableName:'linkedCommitmentEvidence',entityId:ROW,sourceWorkspaceId:base.id,sourceYear:2026,sourceTableName:'linkedCommitmentEvidence',sourceEntityId:ROW,reason:'new-year',sourceHash:annualHash(preservedOldEvidence),destinationHash:annualHash(preservedOldEvidence)});
+    // Full exact rows (including timestamps) are restored in finally. These are
+    // owned TEST fixtures only, never a repair of review/production business data.
+    async function restoreExactFixture(table:string,row:any) {
+      const columns=Object.keys(row);
+      if ((await q(`SELECT id FROM ${quoteIdentifier(table)} WHERE id=?`,[row.id])).length) {
+        const mutable=columns.filter(k=>k!=='id');
+        await q(`UPDATE ${quoteIdentifier(table)} SET ${mutable.map(k=>quoteIdentifier(k)+'=?').join(',')} WHERE id=?`,[...mutable.map(k=>row[k]),row.id]);
+      } else {
+        await q(`INSERT INTO ${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(',')}) VALUES (${columns.map(()=>'?').join(',')})`,columns.map(k=>row[k]));
+      }
+    }
+    async function destinationRollbackDigest() {
+      const snapshots=[];
+      for (const table of [...sourceTables,'subprocesses','subprocessMaps','processOutputReleaseControls','processOutputReleasePeriods']) snapshots.push([table,await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,table))} ORDER BY id`)]);
+      for (const table of ['annualEntityLineage','annualFileRetentions','annualProcessStates']) snapshots.push([table,await q(`SELECT * FROM ${quoteIdentifier(table)} WHERE workspaceId IN (?,?) ORDER BY id`,[base.id,target.id])]);
+      return annualHash(snapshots);
+    }
+    async function rejectWithoutWrites(message:RegExp,sourceHash=beforeHash) {
+      const destinationHash=await destinationRollbackDigest();
+      await expect(incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).rejects.toThrow(message);
+      expect(await destinationRollbackDigest()).toBe(destinationHash);
+      expect(await sourceDigest()).toBe(sourceHash);
+      expect(await getProcessWorkspaceStatus(target.id,P)).toBe('pending');
+    }
+    const intactDestinationHash=await destinationRollbackDigest();
+    // A source-only definition/evidence edit not visible in the schedule still
+    // invalidates the complete additional snapshot, even with its old timestamp.
+    await q('UPDATE linkedCommitments SET notes=?,updatedAt=? WHERE id=?',['Unapproved later source notes',approvedSourceCommitment.updatedAt,ROW]);
+    try { await rejectWithoutWrites(/Fuente adicional.*preparación\/aprobación/,await sourceDigest()); }
+    finally { await restoreExactFixture('linkedCommitments',approvedSourceCommitment); }
+    await q('UPDATE linkedCommitmentEvidence SET fileSizeBytes=? WHERE id=?',[241,ROW]);
+    try { await rejectWithoutWrites(/Fuente adicional.*preparación\/aprobación/,await sourceDigest()); }
+    finally { await restoreExactFixture('linkedCommitmentEvidence',approvedSourceEvidence); }
+    // Neither new approvals nor source changes grant permission to overwrite a
+    // destination execution. Compare every byte to its original preserved hash.
+    for (const mutation of [{notes:'Unapproved destination notes'},{status:'completed'},{dueDate:'2027-12-01'}]) {
+      const columns=Object.keys(mutation);
+      await q(`UPDATE ${commitmentTable} SET ${columns.map(k=>quoteIdentifier(k)+'=?').join(',')},updatedAt=? WHERE id=?`,[...Object.values(mutation),preservedOldCommitment.updatedAt,ROW]);
+      try { await rejectWithoutWrites(/Colisión|preservad|procedencia|lineage/i); }
+      finally { await restoreExactFixture(namespaceTable(target.id,'linkedCommitments'),preservedOldCommitment); }
+      expect(await q(`SELECT * FROM ${commitmentTable} WHERE id=?`,[ROW])).toEqual([preservedOldCommitment]);
+    }
+    // Stable identity must agree even after an exact fresh snapshot is approved.
+    // These alternative references are valid within the same synthetic source.
+    for (const mutation of [{kind:'vigency'},{sourceType:'company_compliance'}]) {
+      const columns=Object.keys(mutation);
+      await q(`UPDATE linkedCommitments SET ${columns.map(k=>quoteIdentifier(k)+'=?').join(',')},updatedAt=? WHERE id=?`,[...Object.values(mutation),approvedSourceCommitment.updatedAt,ROW]);
+      try {
+        const refreshedActivities=await runInAnnualScope(base,()=>getConsolidatedScheduleActivities(P));
+        const refreshed=refreshedActivities.find(a=>a.navigation.destination==='linked_commitment' && a.navigation.commitmentId===ROW)!;
+        const annualSource=await additionalActivitySnapshot(base,refreshed);
+        await q('UPDATE planningCycleDecisions SET sourcePayloadJson=? WHERE id=?',[JSON.stringify({source:'consolidated_schedule',activity:refreshed,annualSource}),commitmentDecision.id]);
+        await rejectWithoutWrites(/Colisión|identidad|preservad|procedencia|lineage/i,await sourceDigest());
+      } finally {
+        await restoreExactFixture('linkedCommitments',approvedSourceCommitment);
+        await restoreExactFixture('planningCycleDecisions',commitmentDecision);
+      }
+    }
+    // Even internally matching hashes do not make a different corporate identity
+    // eligible. Avoid the second commitment's unique sourceSubId=-ROW binding.
+    for (const mutation of [{companyId:OTHER},{processId:EMPTY},{sourceType:'company_compliance'},{sourceId:ROW+1},{sourceSubId:ROW+2},{sourceWorkspaceId:base.id},{kind:'vigency'}]) {
+      const columns=Object.keys(mutation);
+      await q(`UPDATE ${commitmentTable} SET ${columns.map(k=>quoteIdentifier(k)+'=?').join(',')},updatedAt=? WHERE id=?`,[...Object.values(mutation),preservedOldCommitment.updatedAt,ROW]);
+      try {
+        const [altered]=await q(`SELECT * FROM ${commitmentTable} WHERE id=?`,[ROW]);
+        await q('UPDATE annualEntityLineage SET sourceHash=?,destinationHash=? WHERE id=?',[annualHash(altered),annualHash(altered),commitmentLineage.id]);
+        await rejectWithoutWrites(/Colisión|identidad|preservad|procedencia|lineage/i);
+      } finally {
+        await restoreExactFixture(namespaceTable(target.id,'linkedCommitments'),preservedOldCommitment);
+        await restoreExactFixture('annualEntityLineage',commitmentLineage);
+      }
+    }
+    const [originalFinding]=await q('SELECT * FROM operationalFindings WHERE id=?',[ROW]);
+    await q('UPDATE operationalFindings SET companyId=? WHERE id=?',[OTHER,ROW]);
+    try { await rejectWithoutWrites(/fuera del alcance|otra empresa|ausente|dependencia/i,await sourceDigest()); }
+    finally { await restoreExactFixture('operationalFindings',originalFinding); }
+    const badLineageMetadata=[{workspaceId:base.id},{tableName:'annualFixtureWrongTable'},{entityId:ROW+90},{sourceWorkspaceId:target.id},{sourceYear:2025},{sourceTableName:'annualFixtureWrongSource'},{sourceEntityId:ROW+1},{reason:'approved-process'},{sourceHash:'forged-source'},{destinationHash:'forged-destination'}];
+    for (const saved of [commitmentLineage,evidenceLineage]) {
+      for (const mutation of badLineageMetadata) {
+        const columns=Object.keys(mutation);
+        await q(`UPDATE annualEntityLineage SET ${columns.map(k=>quoteIdentifier(k)+'=?').join(',')} WHERE id=?`,[...Object.values(mutation),saved.id]);
+        try { await rejectWithoutWrites(/Colisión|identidad|preservad|procedencia|lineage|evidencia/i); }
+        finally { await restoreExactFixture('annualEntityLineage',saved); }
+        expect(await q('SELECT * FROM annualEntityLineage WHERE id=?',[saved.id])).toEqual([saved]);
+      }
+      await q('DELETE FROM annualEntityLineage WHERE id=?',[saved.id]);
+      try { await rejectWithoutWrites(/Colisión|preservad|procedencia|lineage|evidencia/i); }
+      finally { await restoreExactFixture('annualEntityLineage',saved); }
+    }
+    for (const mutation of [{fileName:'Unapproved destination evidence.pdf'},{fileKey:'uploads/annual-test/unapproved-destination.pdf'}]) {
+      const columns=Object.keys(mutation);
+      await q(`UPDATE ${evidenceTable} SET ${columns.map(k=>quoteIdentifier(k)+'=?').join(',')} WHERE id=?`,[...Object.values(mutation),ROW]);
+      try { await rejectWithoutWrites(/evidencia|procedencia/i); }
+      finally { await restoreExactFixture(namespaceTable(target.id,'linkedCommitmentEvidence'),preservedOldEvidence); }
+    }
+    // A deleted attachment absent from BOTH approved source and destination must
+    // still be detected through retained lineage, never silently reconstructed.
+    await q('DELETE FROM linkedCommitmentEvidence WHERE id=? AND linkedCommitmentId=? AND companyId=?',[ROW,ROW,C]);
+    await q(`DELETE FROM ${evidenceTable} WHERE id=? AND linkedCommitmentId=? AND companyId=?`,[ROW,ROW,C]);
+    try {
+      const refreshedActivities=await runInAnnualScope(base,()=>getConsolidatedScheduleActivities(P));
+      const refreshed=refreshedActivities.find(a=>a.navigation.destination==='linked_commitment' && a.navigation.commitmentId===ROW)!;
+      const annualSource=await additionalActivitySnapshot(base,refreshed);
+      await q('UPDATE planningCycleDecisions SET sourcePayloadJson=? WHERE id=?',[JSON.stringify({source:'consolidated_schedule',activity:refreshed,annualSource}),commitmentDecision.id]);
+      await rejectWithoutWrites(/Evidencia preservada destino.*ausente/i,await sourceDigest());
+    } finally {
+      await restoreExactFixture('linkedCommitmentEvidence',approvedSourceEvidence);
+      await restoreExactFixture(namespaceTable(target.id,'linkedCommitmentEvidence'),preservedOldEvidence);
+      await restoreExactFixture('planningCycleDecisions',commitmentDecision);
+    }
+    // An evidence row still present by ID but reassigned to another commitment
+    // is not an intact copy, even after its source row was deleted and approved.
+    await q('DELETE FROM linkedCommitmentEvidence WHERE id=? AND linkedCommitmentId=? AND companyId=?',[ROW,ROW,C]);
+    await q(`UPDATE ${evidenceTable} SET linkedCommitmentId=? WHERE id=? AND companyId=?`,[ROW+1,ROW,C]);
+    try {
+      const refreshedActivities=await runInAnnualScope(base,()=>getConsolidatedScheduleActivities(P));
+      const refreshed=refreshedActivities.find(a=>a.navigation.destination==='linked_commitment' && a.navigation.commitmentId===ROW)!;
+      const annualSource=await additionalActivitySnapshot(base,refreshed);
+      await q('UPDATE planningCycleDecisions SET sourcePayloadJson=? WHERE id=?',[JSON.stringify({source:'consolidated_schedule',activity:refreshed,annualSource}),commitmentDecision.id]);
+      await rejectWithoutWrites(/Evidencia preservada destino.*ausente/i,await sourceDigest());
+      expect((await q(`SELECT linkedCommitmentId FROM ${evidenceTable} WHERE id=?`,[ROW]))[0].linkedCommitmentId).toBe(ROW+1);
+    } finally {
+      await restoreExactFixture('linkedCommitmentEvidence',approvedSourceEvidence);
+      await restoreExactFixture(namespaceTable(target.id,'linkedCommitmentEvidence'),preservedOldEvidence);
+      await restoreExactFixture('planningCycleDecisions',commitmentDecision);
+    }
+    // A new destination-only attachment has no preserved lineage and cannot be
+    // deleted as if it were source evidence. Claim and clean its exact ID only.
+    expect(await q(`SELECT id FROM ${evidenceTable} WHERE id=?`,[ROW+41])).toEqual([]);
+    expect(await q("SELECT id FROM annualEntityLineage WHERE workspaceId=? AND tableName='linkedCommitmentEvidence' AND entityId=?",[target.id,ROW+41])).toEqual([]);
+    await q(`INSERT INTO ${evidenceTable}(id,linkedCommitmentId,companyId,fileName,fileKey,fileUrl,mimeType) VALUES(?,?,?,?,?,?, 'application/pdf')`,[ROW+41,ROW,C,'destination-only.pdf','uploads/annual-test/destination-only.pdf','/destination-only']);
+    try { await rejectWithoutWrites(/evidencia|procedencia|lineage/i); }
+    finally { await q(`DELETE FROM ${evidenceTable} WHERE id=? AND linkedCommitmentId=? AND companyId=?`,[ROW+41,ROW,C]); }
+    expect(await q(`SELECT * FROM ${commitmentTable} WHERE id=?`,[ROW])).toEqual([preservedOldCommitment]);
+    expect(await q(`SELECT * FROM ${evidenceTable} WHERE linkedCommitmentId=? ORDER BY id`,[ROW])).toEqual([preservedOldEvidence]);
+    expect(await destinationRollbackDigest()).toBe(intactDestinationHash);
+    expect(await sourceDigest()).toBe(beforeHash);
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).toEqual({alreadyIncorporated:false});
+    const [incorporatedCommitment]=await q(`SELECT * FROM ${commitmentTable} WHERE id=?`,[ROW]);
+    expect(incorporatedCommitment).toMatchObject({id:ROW,companyId:C,processId:P,sourceType:'audit_finding',sourceId:ROW,sourceSubId:ROW,kind:'action',sourceWorkspaceId:base.id,status:'pending',notes:null,completedAt:null,description:approvedSourceCommitment.description});
+    const destinationDueDate=incorporatedCommitment.dueDate instanceof Date?incorporatedCommitment.dueDate.toISOString().slice(0,10):String(incorporatedCommitment.dueDate).slice(0,10);
+    expect(destinationDueDate).toBe('2027-11-27');
+    expect(await q(`SELECT * FROM ${evidenceTable} WHERE linkedCommitmentId=?`,[ROW])).toEqual([]);
+    expect(await q("SELECT id FROM annualEntityLineage WHERE workspaceId=? AND tableName='linkedCommitmentEvidence' AND entityId IN (?,?)",[target.id,ROW,ROW+40])).toEqual([]);
+    expect(await q(`SELECT * FROM ${commitmentTable} WHERE id=?`,[ROW+1])).toEqual(await q('SELECT * FROM linkedCommitments WHERE id=?',[ROW+1]));
+    expect(await q(`SELECT * FROM ${evidenceTable} WHERE id=?`,[ROW+1])).toEqual(await q('SELECT * FROM linkedCommitmentEvidence WHERE id=?',[ROW+1]));
+    const [incorporatedLineage]=await q("SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName='linkedCommitments' AND entityId=?",[target.id,ROW]);
+    expect(incorporatedLineage).toMatchObject({sourceWorkspaceId:base.id,sourceYear:2026,sourceTableName:'linkedCommitments',sourceEntityId:ROW,sourceHash:annualHash(approvedSourceCommitment),destinationHash:annualHash(incorporatedCommitment),reason:'approved-process'});
+    expect(JSON.parse(incorporatedLineage.sourceDecisionIdsJson)).toContain(commitmentDecision.id);
+    expect(JSON.parse(incorporatedLineage.referenceJson)).toMatchObject({execution:'new-pending',source:{workspaceId:base.id,year:2026},sourceEvidence:[{workspaceId:base.id,table:'linkedCommitmentEvidence',id:ROW,fileKey:'uploads/annual-test/shared.pdf'},{workspaceId:base.id,table:'linkedCommitmentEvidence',id:ROW+40,fileKey:'uploads/annual-test/reviewed-new.pdf'}]});
+    for (const key of ['uploads/annual-test/shared.pdf','uploads/annual-test/reviewed-new.pdf']) {
+      expect(await isFileRetained(key)).toBe(true);
+      expect((await listRetainedFiles(base.id)).some(r=>r.fileKey===key)).toBe(true);
+    }
+    expect(await q('SELECT * FROM linkedCommitments WHERE id=?',[ROW])).toEqual([approvedSourceCommitment]);
+    expect(await sourceDigest()).toBe(beforeHash);
     expect(await q(`SELECT * FROM ${assignmentTable} WHERE id=?`,[ROW])).toEqual([preservedAssignment]);
     expect((await q(`SELECT year,participantWorkerAssignmentId FROM ${quoteIdentifier(namespaceTable(target.id,'participantWorkerKpis'))} WHERE id=?`,[ROW]))[0]).toEqual({year:2027,participantWorkerAssignmentId:ROW});
     expect((await q(`SELECT position FROM ${participantTable} WHERE id=?`,[ROW+70]))[0].position).toBe('Native 2027 participant');
@@ -406,7 +615,7 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     const [gpi]=await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(target.id,'criticalityMatrix'))}`);expect(gpi.implementationStatus).toBe(0);expect(gpi.completionPercentage).toBe(0);
     expect(await incorporateApprovedProcess({companyId:C,year:2027,processId:P,actor})).toEqual({alreadyIncorporated:true});
     expect(await sourceDigest()).toBe(beforeHash);
-  });
+  },120000);
   it('permits empty approved structure, but rejects cross-company processes',async()=> {
     await seed('planningCycles',"INSERT INTO planningCycles(id,companyId,processId,cycleYear,status,managerApprovalStatus,managerReviewedAt) VALUES(?,?,?,2027,'ready','approved',CURRENT_TIMESTAMP)",[ROW+100,C,EMPTY],[ROW+100]);
     const corporate=quoteIdentifier(namespaceTable(target.id,'companyFODAs'));
