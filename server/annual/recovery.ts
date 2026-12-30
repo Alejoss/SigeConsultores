@@ -6,12 +6,15 @@ import { annualRows, assertAnnualManager, BASE_YEAR, PRESERVE_STRATEGY, validate
 import type { AnnualActor, AnnualStrategy, AnnualWorkspaceRecord } from './store';
 import { withAnnualCompanyLease } from './lease';
 import { withoutAnnualScope } from './runtime';
+import { inspectLegacyOwnershipConflicts } from './ownershipDiagnostic';
+import type { AnnualOwnershipConflict } from './ownershipDiagnostic';
 
 type RecoveryScope = { companyId:number; year:number; actor:AnnualActor };
 export type AnnualPreparationReview = {
   workspaceId:number; companyId:number; year:number; sourceYear:number;
   strategy:AnnualStrategy; canRecover:boolean; blockers:string[];
   presentTables:string[]; missingTables:string[]; proof:string|null;
+  ownershipConflicts:AnnualOwnershipConflict[]; ownershipConflictsTruncated:boolean;
 };
 const conflict=(message:string):never=>{throw new TRPCError({code:'CONFLICT',message});};
 function validateScope(input:RecoveryScope) {
@@ -71,6 +74,7 @@ async function inspectOnConnection(c:PoolConnection,input:RecoveryScope) {
     if ((await annualRows(c,`SELECT 1 found FROM ${quoteIdentifier(table)} WHERE ${predicate} LIMIT 1 FOR UPDATE`,args)).length) blockers.push(`Hay metadatos o referencias de uso en ${table}; no se reinician`);
   }
   let source:AnnualWorkspaceRecord|undefined,sourceHash:string|undefined;
+  let ownershipConflicts:AnnualOwnershipConflict[]=[],ownershipConflictsTruncated=false;
   if (!blockers.length) {
     try {
       source=await workspaceOnConnection(c,input.companyId,target.sourceYear!);
@@ -79,10 +83,21 @@ async function inspectOnConnection(c:PoolConnection,input:RecoveryScope) {
     } catch(error) {
       // No raw SQL, credentials, stack or connection details in the API response.
       blockers.push(error instanceof TRPCError ? error.message : 'No se pudo verificar la copia del origen; requiere revisión técnica');
+      // Only enrich the existing ownership blocker. Never bypass validation,
+      // choose a parent, or produce a recovery proof when a conflict exists.
+      const ownershipBlocker=error instanceof TRPCError && error.code==='PRECONDITION_FAILED' ? /^Propietario de caracterización ambiguo en (processParticipants|processResources), id (\d+); requiere resolución explícita$/.exec(error.message) : null;
+      if (source && ownershipBlocker) {
+        try {
+          const details=await inspectLegacyOwnershipConflicts(c,source,{table:ownershipBlocker[1] as AnnualOwnershipConflict['table'],recordId:Number(ownershipBlocker[2])});
+          ownershipConflicts=details.conflicts; ownershipConflictsTruncated=details.truncated;
+        } catch {
+          blockers.push('No se pudo ampliar el detalle de propiedad; el bloqueo se mantiene y requiere revisión técnica');
+        }
+      }
     }
   }
   const proof=blockers.length?null:annualHash({version:1,row,source,sourceHash,presentTables,missingTables,definitions});
-  const review:AnnualPreparationReview={workspaceId:target.id,companyId:target.companyId,year:target.year,sourceYear:target.sourceYear!,strategy:target.strategy,canRecover:blockers.length===0,blockers,presentTables,missingTables,proof};
+  const review:AnnualPreparationReview={workspaceId:target.id,companyId:target.companyId,year:target.year,sourceYear:target.sourceYear!,strategy:target.strategy,canRecover:blockers.length===0,blockers,presentTables,missingTables,proof,ownershipConflicts,ownershipConflictsTruncated};
   return {review,target,source,sourceHash};
 }
 /** Authorized SELECT-only diagnostic. Never registers 2026 or creates DDL. The

@@ -753,6 +753,62 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     expect((await createAnnualWorkspace({companyId:C,year:2028,sourceYear:2027,strategy:review.strategy,actor})).id).toBe(review.workspaceId);
     expect(await sourceDigest()).toBe(beforeHash);
   },120000);
+  it('explains ambiguous ownership in TEST without choosing a parent, leaking foreign data or writing source/destination rows',async()=> {
+    const source=await getWorkspaceForScope(C,2028);
+    const processes=quoteIdentifier(namespaceTable(source.id,'processes'));
+    const chars=quoteIdentifier(namespaceTable(source.id,'processCharacterizations'));
+    const participants=quoteIdentifier(namespaceTable(source.id,'processParticipants'));
+    const resources=quoteIdentifier(namespaceTable(source.id,'processResources'));
+    const ref=ROW+910,foreignRef=ROW+911,foreignProcess=ROW+912;
+    const participant=ROW+913,foreignParticipant=ROW+914,resource=ROW+915;
+    for (const [table,ids] of [[processes,[ref,foreignRef,foreignProcess]],[chars,[ref,foreignRef]],[participants,[participant,foreignParticipant]],[resources,[resource]]] as const) {
+      expect(await q(`SELECT id FROM ${table} WHERE id IN (${ids.map(()=>'?').join(',')})`,[...ids])).toEqual([]);
+    }
+    expect(await q('SELECT id FROM annualWorkspaces WHERE companyId=? AND year=2029',[C])).toEqual([]);
+    const created=await q("INSERT INTO annualWorkspaces(companyId,year,sourceYear,status,storage,strategyJson) VALUES(?,2029,2028,'preparing','namespace',?)",[C,JSON.stringify(PRESERVE_STRATEGY)]);
+    const input={companyId:C,year:2029,actor};
+    const prefix=`aw_${created.insertId}_`;
+    async function diagnosticDigest() {
+      const snapshots=[];
+      for (const table of ['processes','processCharacterizations','processParticipants','processResources']) snapshots.push([table,await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(source.id,table))} ORDER BY id`)]);
+      snapshots.push(['base2026',await sourceDigest()]);
+      for (const table of ['annualWorkspaces','annualProcessStates','annualEntityLineage','annualFileRetentions','annualHistoricalResolutions']) snapshots.push([table,await q(`SELECT * FROM ${quoteIdentifier(table)} ORDER BY id`)]);
+      snapshots.push(['approvals',await q('SELECT * FROM planningCycles WHERE companyId=? ORDER BY id',[C])]);
+      snapshots.push(['objects',await q('SELECT TABLE_NAME,TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND LEFT(TABLE_NAME,?)=? ORDER BY TABLE_NAME',[prefix.length,prefix])]);
+      return annualHash(snapshots);
+    }
+    try {
+      await q(`INSERT INTO ${processes}(id,companyId,name,processType) VALUES(?,?,?,'soporte'),(?,?,?,'soporte'),(?,?,?,'soporte')`,[ref,C,'Synthetic legacy interpretation',foreignRef,C,'Synthetic own legacy interpretation',foreignProcess,OTHER,'FOREIGN SECRET PROCESS']);
+      await q(`INSERT INTO ${chars}(id,processId,responsible,objective) VALUES(?,?,?,?),(?,?,?,?)`,[ref,P,'Synthetic responsible','Synthetic characterization',foreignRef,foreignProcess,'FOREIGN SECRET RESPONSIBLE','FOREIGN SECRET OBJECTIVE']);
+      await q(`INSERT INTO ${participants}(id,processCharacterizationId,position,orderIndex) VALUES(?,?,?,0),(?,?,?,0)`,[participant,ref,'Synthetic maintenance position',foreignParticipant,foreignRef,'FOREIGN SECRET POSITION']);
+      await q(`INSERT INTO ${resources}(id,processCharacterizationId,resourceType,resourceName,orderIndex) VALUES(?,?,'Equipo',?,0)`,[resource,ref,'Synthetic diagnostic equipment']);
+      const before=await diagnosticDigest();
+      const review=await reviewAnnualPreparation(input);
+      expect(review.canRecover).toBe(false); expect(review.proof).toBeNull(); expect(review.blockers.join(';')).toMatch(/Propietario de caracterización ambiguo/);
+      expect(review.ownershipConflictsTruncated).toBe(false);
+      expect(review.ownershipConflicts).toHaveLength(3);
+      const own=review.ownershipConflicts.find(r=>r.table==='processParticipants'&&r.recordId===participant)!;
+      expect(own).toMatchObject({referenceId:ref,recordLabel:'Synthetic maintenance position',candidates:[{kind:'characterization',inSelectedCompany:true,processId:P,processName:'Annual process',characterizationId:ref},{kind:'legacy-process',inSelectedCompany:true,processId:ref,processName:'Synthetic legacy interpretation',characterizationId:null}]});
+      const foreign=review.ownershipConflicts.find(r=>r.recordId===foreignParticipant)!;
+      expect(foreign).toMatchObject({referenceId:null,recordLabel:null,candidates:[{kind:'characterization',inSelectedCompany:false,processId:null,processName:null,characterizationId:null},{kind:'legacy-process',inSelectedCompany:true,processId:foreignRef,processName:'Synthetic own legacy interpretation'}]});
+      expect(JSON.stringify(review)).not.toMatch(/FOREIGN SECRET/);
+      expect(review.ownershipConflicts.find(r=>r.table==='processResources')).toMatchObject({recordId:resource,recordLabel:'Synthetic diagnostic equipment'});
+      expect(await diagnosticDigest()).toBe(before);
+      await expect(recoverAnnualPreparation({...input,workspaceId:created.insertId,sourceYear:2028,strategy:review.strategy,proof:'a'.repeat(64),confirmation:'RECUPERAR 2029'})).rejects.toThrow(/Propietario de caracterización ambiguo/);
+      expect(await diagnosticDigest()).toBe(before);
+      expect(await q('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND LEFT(TABLE_NAME,?)=?',[prefix.length,prefix])).toEqual([]);
+      expect((await q('SELECT status FROM annualWorkspaces WHERE id=?',[created.insertId]))[0].status).toBe('preparing');
+    } finally {
+      // Exact synthetic namespace IDs only. Never delete/repair a client row or
+      // a whole namespace; the existing fixture source 2026 stays byte-identical.
+      await q(`DELETE FROM ${resources} WHERE id=? AND processCharacterizationId=?`,[resource,ref]);
+      await q(`DELETE FROM ${participants} WHERE id IN (?,?) AND processCharacterizationId IN (?,?)`,[participant,foreignParticipant,ref,foreignRef]);
+      await q(`DELETE FROM ${chars} WHERE id IN (?,?) AND processId IN (?,?)`,[ref,foreignRef,P,foreignProcess]);
+      await q(`DELETE FROM ${processes} WHERE id IN (?,?,?) AND companyId IN (?,?)`,[ref,foreignRef,foreignProcess,C,OTHER]);
+      await q("DELETE FROM annualWorkspaces WHERE id=? AND companyId=? AND year=2029 AND status='preparing'",[created.insertId,C]);
+    }
+    expect(await sourceDigest()).toBe(beforeHash);
+  },120000);
   it('diagnoses missing DDL without creating tables, then completes only the original namespace and keeps approvals unchanged',async()=> {
     const cyclesBefore=annualHash(await q('SELECT * FROM planningCycles WHERE companyId=? ORDER BY id',[C]));
     const created=await q("INSERT INTO annualWorkspaces(companyId,year,sourceYear,status,storage,strategyJson) VALUES(?,2029,2028,'preparing','namespace',?)",[C,JSON.stringify(PRESERVE_STRATEGY)]);
