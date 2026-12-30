@@ -1,0 +1,130 @@
+import { TRPCError } from '@trpc/server';
+import type { PoolConnection, ResultSetHeader } from 'mysql2/promise';
+import { BUSINESS_TABLE_NAMES, namespaceTable, quoteIdentifier } from './manifest';
+import { annualHash, copyWorkspaceRows, prepareNamespace, validateNewYearCopy } from './migration';
+import { annualRows, assertAnnualManager, BASE_YEAR, PRESERVE_STRATEGY, validateStrategy, workspaceOnConnection } from './store';
+import type { AnnualActor, AnnualStrategy, AnnualWorkspaceRecord } from './store';
+import { withAnnualCompanyLease } from './lease';
+import { withoutAnnualScope } from './runtime';
+
+type RecoveryScope = { companyId:number; year:number; actor:AnnualActor };
+export type AnnualPreparationReview = {
+  workspaceId:number; companyId:number; year:number; sourceYear:number;
+  strategy:AnnualStrategy; canRecover:boolean; blockers:string[];
+  presentTables:string[]; missingTables:string[]; proof:string|null;
+};
+const conflict=(message:string):never=>{throw new TRPCError({code:'CONFLICT',message});};
+function validateScope(input:RecoveryScope) {
+  if (!Number.isSafeInteger(input.companyId) || input.companyId<=0 || !Number.isInteger(input.year) || input.year<=BASE_YEAR || input.year>2100) throw new TRPCError({code:'BAD_REQUEST',message:'Empresa o año de recuperación inválido'});
+  assertAnnualManager(input.actor,input.companyId);
+}
+function pendingRecord(row:Record<string,any>,input:RecoveryScope):AnnualWorkspaceRecord {
+  if (row.companyId!==input.companyId || row.year!==input.year || !Number.isSafeInteger(row.id) || row.id<=0 || row.status!=='preparing' || row.storage!=='namespace' || row.sourceYear!==input.year-1 || row.manifestVersion!==1 || row.closedAt!=null || row.closedByJson!=null) return conflict('El destino no es una preparación privada compatible; requiere revisión técnica');
+  let strategy:AnnualStrategy;
+  try { strategy=JSON.parse(row.strategyJson); validateStrategy(strategy); }
+  catch { return conflict('Las seis opciones guardadas de la preparación no son válidas; no se sustituyen automáticamente'); }
+  // This conceptual open record is internal only. Publication happens after the
+  // complete copy transaction; pending destinations remain invisible to runtime.
+  return {id:row.id,companyId:input.companyId,year:input.year,sourceYear:row.sourceYear,status:'open',storage:'namespace',strategy};
+}
+function comparableDefinition(definition:string):string {
+  return definition.replace(/^CREATE TABLE `[^`]+`/,'CREATE TABLE')
+    .replace(/^\s*CONSTRAINT `[^`]+` FOREIGN KEY[^\n]+\n/gm,'')
+    .replace(/CONSTRAINT `[^`]+`/g,'CONSTRAINT `check`')
+    .replace(/,\n\)/g,'\n)').replace(/\sAUTO_INCREMENT=\d+/g,'');
+}
+async function inspectOnConnection(c:PoolConnection,input:RecoveryScope) {
+  const [row]=await annualRows(c,'SELECT * FROM annualWorkspaces WHERE companyId=? AND year=? FOR UPDATE',[input.companyId,input.year]);
+  if (!row) throw new TRPCError({code:'NOT_FOUND',message:'No existe una preparación interrumpida para ese año'});
+  const target=pendingRecord(row,input);
+  const blockers:string[]=[];
+  const prefix=`aw_${target.id}_`;
+  const objects=await annualRows(c,'SELECT TABLE_NAME name,TABLE_TYPE type,ENGINE engine FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND LEFT(TABLE_NAME,?)=? ORDER BY TABLE_NAME',[prefix.length,prefix]);
+  const byName=new Map(objects.map(object=>[String(object.name),object]));
+  const expected=new Set(BUSINESS_TABLE_NAMES.map(table=>namespaceTable(target.id,table)));
+  const presentTables:string[]=[],missingTables:string[]=[],definitions:Array<[string,string]>=[];
+  for (const object of objects) if (!expected.has(String(object.name))) blockers.push(`Objeto no reconocido en el destino: ${object.name}; no se elimina ni modifica`);
+  for (const table of BUSINESS_TABLE_NAMES) {
+    const name=namespaceTable(target.id,table),object=byName.get(name);
+    if (!object) { missingTables.push(table); continue; }
+    presentTables.push(table);
+    if (object.type!=='BASE TABLE' || object.engine!=='InnoDB') { blockers.push(`Estructura no transaccional o inesperada: ${table}`); continue; }
+    if ((await annualRows(c,`SELECT 1 found FROM ${quoteIdentifier(name)} LIMIT 1 FOR UPDATE`)).length) blockers.push(`El destino contiene información en ${table}; no se borra ni sobrescribe`);
+    const [baseDefinition]=await annualRows(c,`SHOW CREATE TABLE ${quoteIdentifier(table)}`);
+    const [targetDefinition]=await annualRows(c,`SHOW CREATE TABLE ${quoteIdentifier(name)}`);
+    const original=comparableDefinition(String(baseDefinition['Create Table']));
+    const actual=comparableDefinition(String(targetDefinition['Create Table']));
+    definitions.push([table,actual]);
+    if (original!==actual) blockers.push(`La estructura existente de ${table} no coincide con el manifiesto actual`);
+  }
+  const triggers=await annualRows(c,'SELECT TRIGGER_NAME name FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND LEFT(EVENT_OBJECT_TABLE,?)=?',[prefix.length,prefix]);
+  if (triggers.length) blockers.push('El destino tiene triggers no previstos; requiere revisión técnica');
+  const checks:Array<[string,string,number[]]>= [
+    ['annualProcessStates','workspaceId=?',[target.id]],
+    ['annualEntityLineage','workspaceId=? OR sourceWorkspaceId=?',[target.id,target.id]],
+    ['annualFileRetentions','workspaceId=?',[target.id]],
+    ['annualHistoricalResolutions','targetWorkspaceId=? OR sourceWorkspaceId=?',[target.id,target.id]],
+    ['operationalReports','originWorkspaceId=?',[target.id]],
+    ['annualWorkspaces','companyId=? AND sourceYear=?',[input.companyId,input.year]],
+  ];
+  for (const [table,predicate,args] of checks) {
+    if ((await annualRows(c,`SELECT 1 found FROM ${quoteIdentifier(table)} WHERE ${predicate} LIMIT 1 FOR UPDATE`,args)).length) blockers.push(`Hay metadatos o referencias de uso en ${table}; no se reinician`);
+  }
+  let source:AnnualWorkspaceRecord|undefined,sourceHash:string|undefined;
+  if (!blockers.length) {
+    try {
+      source=await workspaceOnConnection(c,input.companyId,target.sourceYear!);
+      const plan=await validateNewYearCopy(c,source,target,undefined,new Set(missingTables));
+      sourceHash=annualHash(Array.from(plan.original).map(([table,rows])=>[table,[...rows].sort((a,b)=>Number(a.id)-Number(b.id))]));
+    } catch(error) {
+      // No raw SQL, credentials, stack or connection details in the API response.
+      blockers.push(error instanceof TRPCError ? error.message : 'No se pudo verificar la copia del origen; requiere revisión técnica');
+    }
+  }
+  const proof=blockers.length?null:annualHash({version:1,row,source,sourceHash,presentTables,missingTables,definitions});
+  const review:AnnualPreparationReview={workspaceId:target.id,companyId:target.companyId,year:target.year,sourceYear:target.sourceYear!,strategy:target.strategy,canRecover:blockers.length===0,blockers,presentTables,missingTables,proof};
+  return {review,target,source,sourceHash};
+}
+/** Authorized SELECT-only diagnostic. Never registers 2026 or creates DDL. The
+ * lease and transaction keep this inspection serialized with annual operations.
+ */
+export async function reviewAnnualPreparation(input:RecoveryScope):Promise<AnnualPreparationReview> {
+  validateScope(input);
+  return withoutAnnualScope(()=>withAnnualCompanyLease(input.companyId,async c=> {
+    await c.beginTransaction();
+    try { return (await inspectOnConnection(c,input)).review; }
+    finally { await c.rollback(); }
+  }));
+}
+/** Separate, explicitly confirmed recovery. create/list/GET never call this.
+ * No DELETE, REPLACE, IGNORE, reset, option change or unknown row adoption.
+ */
+export async function recoverAnnualPreparation(input:RecoveryScope & {workspaceId:number;sourceYear:number;strategy:AnnualStrategy;proof:string;confirmation:string}):Promise<AnnualWorkspaceRecord> {
+  validateScope(input); validateStrategy(input.strategy);
+  if (!Number.isSafeInteger(input.workspaceId) || input.workspaceId<=0 || input.sourceYear!==input.year-1 || !/^[a-f0-9]{64}$/.test(input.proof) || input.confirmation!==`RECUPERAR ${input.year}`) throw new TRPCError({code:'BAD_REQUEST',message:`Se requiere el diagnóstico vigente y confirmación exacta RECUPERAR ${input.year}`});
+  return withoutAnnualScope(()=>withAnnualCompanyLease(input.companyId,async c=> {
+    await c.beginTransaction();
+    let verified:Awaited<ReturnType<typeof inspectOnConnection>>;
+    try {
+      verified=await inspectOnConnection(c,input);
+      const {review,target}=verified;
+      if (target.id!==input.workspaceId || target.sourceYear!==input.sourceYear || Object.keys(PRESERVE_STRATEGY).some(key=>target.strategy[key as keyof AnnualStrategy]!==input.strategy[key as keyof AnnualStrategy])) conflict('La identidad u opciones no coinciden con la preparación original');
+      if (!review.canRecover) conflict(review.blockers.join('; '));
+      if (review.proof!==input.proof) conflict('El origen o destino cambió desde la revisión; revisa de nuevo antes de recuperar');
+    } finally { await c.rollback(); }
+    // DDL cannot be rolled back. Only the verified private, empty namespace is
+    // completed; source definitions, identities and business rows are untouched.
+    await prepareNamespace(c,verified.source!,verified.target,new Set(verified.review.missingTables));
+    await c.beginTransaction();
+    try {
+      const current=await inspectOnConnection(c,input);
+      if (current.target.id!==verified.target.id || annualHash(current.target)!==annualHash(verified.target) || current.sourceHash!==verified.sourceHash || annualHash(current.source)!==annualHash(verified.source) || !current.review.canRecover) conflict('El origen o destino cambió o dejó de ser recuperable; no se publicó el año');
+      await copyWorkspaceRows(c,current.source!,current.target,'new-year');
+      await c.query('INSERT INTO annualProcessStates(workspaceId,processId,status) SELECT ?,id,\'pending\' FROM '+quoteIdentifier(namespaceTable(current.target.id,'processes')),[current.target.id]);
+      const [published]=await c.query<ResultSetHeader>("UPDATE annualWorkspaces SET status='open' WHERE id=? AND companyId=? AND year=? AND status='preparing' AND storage='namespace'",[current.target.id,input.companyId,input.year]);
+      if (published.affectedRows!==1) conflict('La publicación no confirmó exactamente una preparación; se revierte la copia');
+      await c.commit();
+      return current.target;
+    } catch(error) { await c.rollback(); throw error; }
+  }));
+}

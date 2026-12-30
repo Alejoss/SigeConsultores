@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, describe, it, expect, vi } from 'vitest';
 import { createPool } from 'mysql2/promise';
 import { getTableConfig } from 'drizzle-orm/mysql-core';
 import { annualWorkspaces, annualProcessStates, annualEntityLineage, annualFileRetentions } from '../../drizzle/schema';
@@ -6,6 +6,8 @@ import { namespaceTable, quoteIdentifier } from '../annual/manifest';
 import { getDatabasePool } from '../db';
 import { getWorkspaceForScope, createAnnualWorkspace, incorporateApprovedProcess, closeAnnualWorkspace, getAnnualOverview, isFileRetained, listRetainedFiles, listHistoricalPendings, PRESERVE_STRATEGY, getProcessWorkspaceStatus } from '../annual/store';
 import { annualHash } from '../annual/migration';
+import * as migration from '../annual/migration';
+import { reviewAnnualPreparation, recoverAnnualPreparation } from '../annual/recovery';
 import { runInAnnualScope } from '../annual/runtime';
 import { getConsolidatedScheduleActivities } from '../lib/consolidatedScheduleActivities';
 import { assertAnnualIntegrationDatabase } from './helpers/annualTestSafety';
@@ -663,9 +665,124 @@ suite('annual core MySQL isolation (TEST localhost:3307 only)',()=> {
     expect(await q('SELECT id FROM annualFileRetentions WHERE workspaceId=?',[preparing.id])).toEqual([]);
     await expect(getWorkspaceForScope(C,2028)).rejects.toThrow(/preparado/);
     await expect(createAnnualWorkspace({companyId:C,year:2028,sourceYear:2027,strategy:{...PRESERVE_STRATEGY},actor})).rejects.toThrow(/incompleta/);
+    const metadataBefore=annualHash(await q('SELECT * FROM annualWorkspaces WHERE companyId=? ORDER BY id',[C]));
+    const retentionBefore=annualHash(await q('SELECT * FROM annualFileRetentions WHERE workspaceId IN (?,?) ORDER BY id',[target.id,preparing.id]));
+    const diagnostic=await reviewAnnualPreparation({companyId:C,year:2028,actor});
+    expect(diagnostic.canRecover).toBe(false); expect(diagnostic.proof).toBeNull(); expect(diagnostic.blockers.join(';')).toMatch(/operationalFindings/);
+    expect(annualHash(await q('SELECT * FROM annualWorkspaces WHERE companyId=? ORDER BY id',[C]))).toBe(metadataBefore);
+    expect(annualHash(await q('SELECT * FROM annualFileRetentions WHERE workspaceId IN (?,?) ORDER BY id',[target.id,preparing.id]))).toBe(retentionBefore);
     await q(`DELETE FROM ${table} WHERE id=?`,[ROW+200]);
     expect(await sourceDigest()).toBe(beforeHash);
   });
+  it('reviews an empty failed namespace without DML, and refuses unknown data or metadata without cleaning it',async()=> {
+    const input={companyId:C,year:2028,actor};
+    const review=await reviewAnnualPreparation(input);
+    expect(review.canRecover,review.blockers.join(';')).toBe(true); expect(review.proof).toMatch(/^[a-f0-9]{64}$/); expect(review.missingTables).toEqual([]);
+    const payload={...input,workspaceId:review.workspaceId,sourceYear:2027,strategy:review.strategy,proof:review.proof!,confirmation:'RECUPERAR 2028'};
+    await expect(recoverAnnualPreparation({...payload,confirmation:'RECUPERAR 2028 '})).rejects.toThrow(/confirmación/);
+    await expect(recoverAnnualPreparation({...payload,workspaceId:review.workspaceId+1})).rejects.toThrow(/identidad/);
+    await expect(recoverAnnualPreparation({...payload,strategy:{...review.strategy,mission:false}})).rejects.toThrow(/opciones/);
+    await expect(reviewAnnualPreparation({...input,actor:{role:'manager',companyId:OTHER}})).rejects.toThrow(/Gerencia/);
+    await expect(recoverAnnualPreparation({...payload,actor:{role:'processLeader',companyId:C}})).rejects.toThrow(/Gerencia/);
+    const destination=quoteIdentifier(namespaceTable(review.workspaceId,'companyInfo'));
+    // A foreign row is still contamination: recovery must not hide it through
+    // tenant filtering, nor delete it to make the workspace appear recoverable.
+    await q(`INSERT INTO ${destination}(id,companyId,proposito,mision,vision) VALUES(?,?,?,?,?)`,[ROW+250,OTHER,'Unknown destination text','Must remain','No cleanup']);
+    const [unknown]=await q(`SELECT * FROM ${destination} WHERE id=?`,[ROW+250]);
+    try {
+      const blocked=await reviewAnnualPreparation(input); expect(blocked.canRecover).toBe(false); expect(blocked.blockers.join(';')).toMatch(/companyInfo/);
+      await expect(recoverAnnualPreparation(payload)).rejects.toThrow(/contiene información/);
+      expect(await q(`SELECT * FROM ${destination} WHERE id=?`,[ROW+250])).toEqual([unknown]);
+    } finally { await q(`DELETE FROM ${destination} WHERE id=? AND companyId=?`,[ROW+250,OTHER]); }
+    await q('INSERT INTO annualProcessStates(workspaceId,processId,status) VALUES(?,?,\'pending\')',[review.workspaceId,P]);
+    // mysql2 returns the header directly through q; only this synthetic insert
+    // is removed after proving the recovery leaves it untouched.
+    try {
+      const blocked=await reviewAnnualPreparation(input); expect(blocked.blockers.join(';')).toMatch(/annualProcessStates/);
+      await expect(recoverAnnualPreparation(payload)).rejects.toThrow(/metadatos/);
+      expect(await q('SELECT id FROM annualProcessStates WHERE workspaceId=?',[review.workspaceId])).toHaveLength(1);
+    } finally { await q('DELETE FROM annualProcessStates WHERE workspaceId=? AND processId=?',[review.workspaceId,P]); }
+    expect(await sourceDigest()).toBe(beforeHash);
+  },120000);
+  it('rejects outgoing retentions and incoming lineage or historical resolutions without deleting them',async()=> {
+    const input={companyId:C,year:2028,actor};
+    const review=await reviewAnnualPreparation(input);
+    const payload={...input,workspaceId:review.workspaceId,sourceYear:2027,strategy:review.strategy,proof:review.proof!,confirmation:'RECUPERAR 2028'};
+    const cases:Array<[string,string,any[]]>= [
+      ['annualFileRetentions','INSERT INTO annualFileRetentions(workspaceId,fileKey,keyHash,reason) VALUES(?,?,?,?)',[review.workspaceId,'uploads/annual-test/must-remain.pdf','b'.repeat(64),'Unknown prior destination retention']],
+      ['annualEntityLineage',"INSERT INTO annualEntityLineage(workspaceId,tableName,entityId,sourceWorkspaceId,sourceYear,sourceTableName,sourceEntityId,sourceHash,destinationHash,reason) VALUES(?,'companyInfo',?,?,2028,'companyInfo',?,?,?,'new-year')",[target.id,ROW+290,review.workspaceId,ROW+290,'b'.repeat(64),'c'.repeat(64)]],
+      ['annualHistoricalResolutions',"INSERT INTO annualHistoricalResolutions(companyId,targetWorkspaceId,recordedYear,sourceWorkspaceId,sourceTable,sourceId,status,notes,actor) VALUES(?,?,2028,?,'linkedCommitments',?,'pending','Prior use must remain','{}')",[C,target.id,review.workspaceId,ROW+290]],
+    ];
+    for (const [table,sql,args] of cases) {
+      const inserted=await q(sql,args);
+      try {
+        const [original]=await q(`SELECT * FROM ${quoteIdentifier(table)} WHERE id=?`,[inserted.insertId]);
+        const blocked=await reviewAnnualPreparation(input); expect(blocked.blockers.join(';')).toContain(table);
+        await expect(recoverAnnualPreparation(payload)).rejects.toThrow(/metadatos/);
+        expect(await q(`SELECT * FROM ${quoteIdentifier(table)} WHERE id=?`,[inserted.insertId])).toEqual([original]);
+      } finally { await q(`DELETE FROM ${quoteIdentifier(table)} WHERE id=?`,[inserted.insertId]); }
+    }
+    expect(await sourceDigest()).toBe(beforeHash);
+  },120000);
+  it('rejects stale source proof, rolls back an interruption after full copy, and serializes two explicit recoveries',async()=> {
+    const input={companyId:C,year:2028,actor};
+    const review=await reviewAnnualPreparation(input);
+    const payload={...input,workspaceId:review.workspaceId,sourceYear:2027,strategy:review.strategy,proof:review.proof!,confirmation:'RECUPERAR 2028'};
+    const sourceInfo=quoteIdentifier(namespaceTable(target.id,'companyInfo'));
+    const [original]=await q(`SELECT * FROM ${sourceInfo} WHERE companyId=?`,[C]);
+    await q(`UPDATE ${sourceInfo} SET proposito='Changed after diagnostic' WHERE id=?`,[original.id]);
+    try { await expect(recoverAnnualPreparation(payload)).rejects.toThrow(/cambió desde la revisión/); }
+    finally { await q(`UPDATE ${sourceInfo} SET proposito=?,updatedAt=? WHERE id=?`,[original.proposito,original.updatedAt,original.id]); }
+    const fresh=await reviewAnnualPreparation(input);
+    const current={...payload,proof:fresh.proof!};
+    const sourceMetadataBefore=annualHash(await q('SELECT * FROM annualFileRetentions WHERE workspaceId IN (?,?) ORDER BY id',[base.id,target.id]));
+    const copy=migration.copyWorkspaceRows;
+    const interrupted=vi.spyOn(migration,'copyWorkspaceRows').mockImplementationOnce(async(...args)=>{await copy(...args);throw new Error('Synthetic interruption after full copy');});
+    try { await expect(recoverAnnualPreparation(current)).rejects.toThrow(/Synthetic interruption/); }
+    finally { interrupted.mockRestore(); }
+    for (const table of ['companyInfo','processes','linkedCommitments']) expect(await q(`SELECT * FROM ${quoteIdentifier(namespaceTable(review.workspaceId,table))}`)).toEqual([]);
+    for (const table of ['annualProcessStates','annualEntityLineage','annualFileRetentions']) expect(await q(`SELECT id FROM ${quoteIdentifier(table)} WHERE workspaceId=?`,[review.workspaceId])).toEqual([]);
+    expect(annualHash(await q('SELECT * FROM annualFileRetentions WHERE workspaceId IN (?,?) ORDER BY id',[base.id,target.id]))).toBe(sourceMetadataBefore);
+    expect((await q('SELECT status FROM annualWorkspaces WHERE id=?',[review.workspaceId]))[0].status).toBe('preparing');
+    const again=await reviewAnnualPreparation(input);
+    const outcomes=await Promise.allSettled([recoverAnnualPreparation({...current,proof:again.proof!}),recoverAnnualPreparation({...current,proof:again.proof!})]);
+    expect(outcomes.filter(outcome=>outcome.status==='fulfilled')).toHaveLength(1); expect(outcomes.filter(outcome=>outcome.status==='rejected')).toHaveLength(1);
+    const recovered=await getWorkspaceForScope(C,2028); expect(recovered.id).toBe(review.workspaceId); expect(recovered.status).toBe('open');
+    expect(await q('SELECT status FROM annualProcessStates WHERE workspaceId=?',[review.workspaceId])).toEqual([{status:'pending'},{status:'pending'}]);
+    await expect(recoverAnnualPreparation({...current,proof:again.proof!})).rejects.toThrow(/preparación privada/);
+    expect((await createAnnualWorkspace({companyId:C,year:2028,sourceYear:2027,strategy:review.strategy,actor})).id).toBe(review.workspaceId);
+    expect(await sourceDigest()).toBe(beforeHash);
+  },120000);
+  it('diagnoses missing DDL without creating tables, then completes only the original namespace and keeps approvals unchanged',async()=> {
+    const cyclesBefore=annualHash(await q('SELECT * FROM planningCycles WHERE companyId=? ORDER BY id',[C]));
+    const created=await q("INSERT INTO annualWorkspaces(companyId,year,sourceYear,status,storage,strategyJson) VALUES(?,2029,2028,'preparing','namespace',?)",[C,JSON.stringify(PRESERVE_STRATEGY)]);
+    const input={companyId:C,year:2029,actor};
+    const review=await reviewAnnualPreparation(input);
+    expect(review.canRecover,review.blockers.join(';')).toBe(true); expect(review.workspaceId).toBe(created.insertId); expect(review.presentTables).toEqual([]); expect(review.missingTables.length).toBeGreaterThan(50);
+    const prefix=`aw_${review.workspaceId}_`;
+    expect(await q('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND LEFT(TABLE_NAME,?)=?',[prefix.length,prefix])).toEqual([]);
+    const recovered=await recoverAnnualPreparation({...input,workspaceId:review.workspaceId,sourceYear:2028,strategy:review.strategy,proof:review.proof!,confirmation:'RECUPERAR 2029'});
+    expect(recovered.id).toBe(review.workspaceId); expect(recovered.status).toBe('open');
+    expect((await getAnnualOverview(C,2029)).incorporatedCount).toBe(0);
+    expect(annualHash(await q('SELECT * FROM planningCycles WHERE companyId=? ORDER BY id',[C]))).toBe(cyclesBefore);
+    expect(await sourceDigest()).toBe(beforeHash);
+  },120000);
+  it('does not repair unknown objects or incompatible destination structures automatically',async()=> {
+    const created=await q("INSERT INTO annualWorkspaces(companyId,year,sourceYear,status,storage,strategyJson) VALUES(?,2030,2029,'preparing','namespace',?)",[C,JSON.stringify(PRESERVE_STRATEGY)]);
+    const input={companyId:C,year:2030,actor};
+    const valid=await reviewAnnualPreparation(input);
+    expect(valid.canRecover).toBe(true);
+    const unknown=quoteIdentifier(`aw_${created.insertId}_unknownFixture`);
+    await q(`CREATE TABLE ${unknown}(id INT PRIMARY KEY, originalText TEXT) ENGINE=InnoDB`);
+    await q(`INSERT INTO ${unknown}(id,originalText) VALUES(1,'Unknown text remains untouched')`);
+    await q(`CREATE TABLE ${quoteIdentifier(namespaceTable(created.insertId,'companyInfo'))}(id INT PRIMARY KEY) ENGINE=InnoDB`);
+    const review=await reviewAnnualPreparation(input); expect(review.canRecover).toBe(false); expect(review.blockers.join(';')).toMatch(/no reconocido/); expect(review.blockers.join(';')).toMatch(/estructura existente/);
+    await expect(recoverAnnualPreparation({...input,workspaceId:created.insertId,sourceYear:2029,strategy:valid.strategy,proof:valid.proof!,confirmation:'RECUPERAR 2030'})).rejects.toThrow(/no reconocido/);
+    expect(await q(`SELECT * FROM ${unknown}`)).toEqual([{id:1,originalText:'Unknown text remains untouched'}]);
+    expect((await q('SELECT status FROM annualWorkspaces WHERE id=?',[created.insertId]))[0].status).toBe('preparing');
+    // Synthetic namespace evidence remains additive: no DROP and no reuse.
+    expect(await sourceDigest()).toBe(beforeHash);
+  },120000);
   it('close snapshots 2026 and modifies metadata only; destination mutations do not affect originals',async()=> {
     await q(`UPDATE ${quoteIdentifier(namespaceTable(target.id,'companyInfo'))} SET proposito='Destination only' WHERE companyId=?`,[C]);
     expect(await sourceDigest()).toBe(beforeHash);

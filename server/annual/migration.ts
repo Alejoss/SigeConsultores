@@ -80,8 +80,9 @@ export async function readCompanyDataset(c:PoolConnection,w:AnnualWorkspaceRecor
   return dataset;
 }
 /** DDL is additive, before transaction. Failed namespaces stay private preparing. */
-export async function prepareNamespace(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord):Promise<void> {
+export async function prepareNamespace(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord,onlyTables?:ReadonlySet<string>):Promise<void> {
   for (const table of BUSINESS_TABLE_NAMES) {
+    if (onlyTables && !onlyTables.has(table)) continue;
     const name = quoteIdentifier(namespaceTable(target.id,table));
     // LIKE does not copy FKs. The source table schema is not modified.
     await c.query(`CREATE TABLE IF NOT EXISTS ${name} LIKE ${quoteIdentifier(table)}`);
@@ -315,7 +316,7 @@ export async function collectAnnualFileKeys(c:PoolConnection,rows:AnnualRow[],wo
   };
   for (const row of rows) await visit(row,'');
 }
-async function historicalScalarsOnConnection(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord,sourceData:AnnualDataset,destination:AnnualDataset,selected:AnnualDataset):Promise<ValidatedHistoricalScalars> {
+async function historicalScalarsOnConnection(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord,sourceData:AnnualDataset,destination:AnnualDataset,selected:AnnualDataset,missingTargetTables:ReadonlySet<string>=new Set()):Promise<ValidatedHistoricalScalars> {
   const origins=new Map<number,{workspace:AnnualWorkspaceRecord;data:AnnualDataset}>([[source.year,{workspace:source,data:sourceData}]]);
   return validateHistoricalScalarReferences({
     companyId:target.companyId,source,target,sourceData,destination,selected,hash:annualHash,
@@ -327,7 +328,9 @@ async function historicalScalarsOnConnection(c:PoolConnection,source:AnnualWorks
       return origins.get(year)!;
     },
     loadLineage:(table,id)=>annualRows(c,'SELECT * FROM annualEntityLineage WHERE workspaceId=? AND tableName=? AND entityId=? FOR UPDATE',[target.id,table,id]),
-    parentExists:async(workspace,table,id)=>(await annualRows(c,`SELECT id FROM ${physical(workspace,table)} WHERE id=? FOR SHARE`,[id])).length>0,
+    // Only a read-only catalogue inspection may certify a physically missing
+    // destination table. Ordinary creation/incorporation never supplies this set.
+    parentExists:async(workspace,table,id)=>workspace.id===target.id && missingTargetTables.has(table) ? false : (await annualRows(c,`SELECT id FROM ${physical(workspace,table)} WHERE id=? FOR SHARE`,[id])).length>0,
   });
 }
 function withHistoricalScalars(reference:any,historicalScalars:ValidatedHistoricalScalars|undefined,table:string,row:AnnualRow):any {
@@ -368,21 +371,30 @@ async function insertAnnualRow(c:PoolConnection,source:AnnualWorkspaceRecord,tar
   }
   await collectAnnualFileKeys(c,[destinationRow],target.id,`${table}:${destinationRow.id}`);
 }
+/** SELECT-only plan: the recovery diagnostic must not create tables, register
+ * workspaces or write file retentions. Missing tables come from its catalogue.
+ * The actual copy always repeats these same strict validators in its transaction.
+ */
+export async function validateNewYearCopy(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord,original?:AnnualDataset,missingTargetTables:ReadonlySet<string>=new Set()) {
+  const sourceData=original??await readCompanyDataset(c,source);
+  const normalized:AnnualDataset=new Map(Array.from(sourceData).map(([t,r])=>[t,r.map(copy)]));
+  canonicalizePolicyParents(normalized,source.companyId);
+  const destination=newYearDataset(normalized,target);
+  const references=new Map<number,any>();
+  for (const row of destination.get('linkedCommitments')||[]) if (row.sourceWorkspaceId!=null) references.set(Number(row.id),await exactCommitmentReference(c,source,row));
+  const historicalScalars=await historicalScalarsOnConnection(c,source,target,sourceData,destination,destination,missingTargetTables);
+  validateAnnualDependencies(destination,references,new Map(),historicalScalars);
+  return {original:sourceData,destination,historicalScalars};
+}
 export async function copyWorkspaceRows(c:PoolConnection,source:AnnualWorkspaceRecord,target:AnnualWorkspaceRecord,mode:'new-year'|'snapshot'):Promise<void> {
   const original=await readCompanyDataset(c,source);
   // Retain ALL origin keys, including empty/new-year excluded tables and pending
   // program/inspection evidence. No source object gets deleted on rollover.
   for (const [table,rows] of Array.from(original)) await collectAnnualFileKeys(c,rows,source.id,`source:${table}`);
   const normalized:AnnualDataset=new Map(Array.from(original).map(([t,r])=>[t,r.map(copy)]));
-  if (mode==='new-year') canonicalizePolicyParents(normalized,source.companyId);
-  const destination=mode==='snapshot'?normalized:newYearDataset(normalized,target);
-  let historicalScalars:ValidatedHistoricalScalars|undefined;
-  if (mode==='new-year') {
-    const references=new Map<number,any>();
-    for (const row of destination.get('linkedCommitments')||[]) if (row.sourceWorkspaceId!=null) references.set(Number(row.id),await exactCommitmentReference(c,source,row));
-    historicalScalars=await historicalScalarsOnConnection(c,source,target,original,destination,destination);
-    validateAnnualDependencies(destination,references,new Map(),historicalScalars);
-  }
+  const plan=mode==='new-year'?await validateNewYearCopy(c,source,target,original):undefined;
+  const destination=plan?.destination??normalized;
+  const historicalScalars=plan?.historicalScalars;
   for (const [table,rows] of Array.from(destination)) for (const row of rows) await insertAnnualRow(c,source,target,table,rowById(original,table,row.id),row,mode,[],withHistoricalScalars(null,historicalScalars,table,row));
 }
 function processRows(data:AnnualDataset,table:string,processId:number):AnnualRow[] {
