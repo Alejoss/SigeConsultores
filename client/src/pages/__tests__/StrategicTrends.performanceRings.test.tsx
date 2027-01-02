@@ -19,6 +19,11 @@ const mocks = vi.hoisted(() => ({
   empty: [] as any[],
 }));
 
+// El documento del fixture conserva 2026 aunque el calendario ya sea posterior.
+vi.mock("@/lib/annualWorkspace", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/annualWorkspace")>(),
+  getSelectedManagementYear: () => 2026,
+}));
 vi.mock("@/contexts/TeamAccessContext", () => ({ useTeamAccessState: () => ({ isProcessLeader: mocks.deniedModules.length > 0, isChecking: false, access: { moduleAccess: { strategy: mocks.deniedModules.includes("strategy") ? "none" : "read", management_systems: mocks.deniedModules.includes("management_systems") ? "none" : "read", organization_personnel: mocks.deniedModules.includes("organization_personnel") ? "none" : "read" } } }) }));
 vi.mock("@/_core/hooks/useManagerAuth", () => ({ useManagerAuth: () => mocks.manager }));
 vi.mock("@/contexts/ProcessLeaderAuthContext", () => ({ useProcessLeaderAuth: () => ({ session: mocks.processLeader }) }));
@@ -172,14 +177,14 @@ describe("StrategicTrends: five discreet rings using exactly the detail sources"
     expect(screen.getAllByRole("button")).toHaveLength(6); // five existing cards and Back
   });
 
-  it("uses exactly nine company-level home query keys, with current-year payroll and no N+1", () => {
+  it("uses exactly nine company-level home query keys, with selected-year payroll and no N+1", () => {
     mount();
     const calls = activeCalls();
     expect(calls).toHaveLength(9);
     expect(calls.map(([key]) => key).sort()).toEqual([...HOME_KEYS].sort());
     for (const [key, input] of calls) {
       expect(input).toEqual(key === "payroll.analytics"
-        ? { companyId: COMPANY, performanceYear: new Date().getFullYear() } : { companyId: COMPANY });
+        ? { companyId: COMPANY, performanceYear: 2026 } : { companyId: COMPANY });
     }
     expect(mocks.calls.mock.calls.some(([key]) => key === "processParticipants.performanceByArea")).toBe(false);
     expect(mocks.calls.mock.calls.some(([key]) => key === "strategicTrends.getStrategicObjectivesBreakdown")).toBe(false);
@@ -200,8 +205,8 @@ describe("StrategicTrends: five discreet rings using exactly the detail sources"
     const detailKeys = [...new Set(activeCalls().map(([key]) => key))].sort();
     expect(detailKeys).toEqual([...keys].sort()); // home queries unmounted, not hidden-but-still-fetching
     if (view === "staff") {
-      expect(activeCalls().find(([key]) => key === "payroll.analytics")![1]).toEqual({ companyId: COMPANY, performanceYear: new Date().getFullYear() });
-      expect(activeCalls().find(([key]) => key === "processParticipants.performanceByArea")![1]).toEqual({ companyId: COMPANY, year: new Date().getFullYear() });
+      expect(activeCalls().find(([key]) => key === "payroll.analytics")![1]).toEqual({ companyId: COMPANY, performanceYear: 2026 });
+      expect(activeCalls().find(([key]) => key === "processParticipants.performanceByArea")![1]).toEqual({ companyId: COMPANY, year: 2026 });
     }
     await user.click(screen.getAllByRole("button", { name: /Volver/ })[0]);
     expect(screen.getAllByRole("img")).toHaveLength(5);
