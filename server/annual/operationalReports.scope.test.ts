@@ -18,6 +18,7 @@ vi.mock("./store", () => ({
   getProcessWorkspaceStatus: async () => f.processStatus,
 }));
 vi.mock("./runtime", () => ({
+  getAnnualScope: () => ({ workspace: f.workspace }),
   withoutAnnualScope: (fn: () => unknown) => fn(),
   runInAnnualScope: (_workspace: unknown, fn: () => unknown) => fn(),
   runWithAnnualWriteGuard: (fn: () => unknown) => fn(),
