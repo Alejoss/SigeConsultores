@@ -107,6 +107,13 @@ async function received() {
     expectedVersion: row.version,
   });
 }
+// Este circuito prepara 2026 y consulta su histórico desde 2027. Solo se fija
+// Date; los temporizadores de conexiones, leases y MySQL siguen siendo reales.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+});
+afterAll(() => vi.useRealTimers());
 beforeAll(async () => {
   assertCanonicalFixtureDatabase();
   db = (await getDb())!;

@@ -22,6 +22,10 @@ const mocks = vi.hoisted(() => ({
   characterization: vi.fn(),
   dashboard: vi.fn(),
 }));
+// El alcance elegido del fixture es 2026, independientemente del calendario.
+vi.mock("@/lib/annualWorkspace", () => ({
+  getSelectedManagementYear: () => 2026,
+}));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     processMap: { get: { useQuery: mocks.process } },
@@ -399,7 +403,7 @@ describe("PerformanceAreaDetail: responsabilidades SIG", () => {
 });
 
 describe("PerformanceAreaDetail: Personal", () => {
-  it("resuelve caracterización por proceso y conserva resumen/por trabajador del año actual sin recalcular", () => {
+  it("resuelve caracterización por proceso y conserva resumen/por trabajador del año seleccionado sin recalcular", () => {
     const view = mount({ view: "staff" });
     expect(mocks.characterization).toHaveBeenCalledWith(
       { processId: 34 },
@@ -409,7 +413,7 @@ describe("PerformanceAreaDetail: Personal", () => {
       {
         companyId: 12,
         processCharacterizationId: 200,
-        year: new Date().getFullYear(),
+        year: 2026,
       },
       expect.anything()
     );
@@ -438,7 +442,7 @@ describe("PerformanceAreaDetail: Personal", () => {
     expect(screen.getByText("Desempeño: Sin evaluación")).toBeTruthy();
     expect(
       screen.getByText(
-        `Sin KPI registrados para ${new Date().getFullYear()}. Sin evaluación.`
+        "Sin KPI registrados para 2026. Sin evaluación."
       )
     ).toBeTruthy();
     expect(screen.queryByText(/0\.0%/)).toBeNull();

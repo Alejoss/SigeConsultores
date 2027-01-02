@@ -30,6 +30,11 @@ vi.mock("../_core/resolveRequestAuth", () => ({ resolveAuthFromRequest: vi.fn() 
 vi.mock("../db", () => ({ getDb: vi.fn() }));
 // This suite tests lexer/ALS/driver shape, not lock arbitration (covered by
 // lease.security.test.ts with the REAL lease and a fake canonical pool).
+// No persisted owner receipts in this isolated fixture. Real receipt loading
+// and lineage checks are covered by the owner-resolution contract tests.
+vi.mock("./ownerResolution", () => ({
+  loadRealOwnerLiveSnapshot: vi.fn(async () => undefined),
+}));
 vi.mock("./lease", () => ({
   runWithAnnualLeaseOwner: (operation: () => unknown) => operation(),
   assertLeaseWorkspaceWritable: vi.fn(async () => {}),
