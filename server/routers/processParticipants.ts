@@ -25,6 +25,8 @@ import {
   samePayrollArea,
   serializePayrollAreaSelection,
 } from "../lib/payrollAreaSelection";
+import { recoveredProcessSelectionInTest, recoveredCompanySelectionInTest } from "../annual/recoveredReadsTest";
+import { realProcessSelection, realCompanySelection } from "../annual/ownerReads";
 
 /** Normaliza nombres de Áreas para comparar mayúsculas, tildes y separadores. */
 const normalizeArea = normalizePayrollArea;
@@ -138,6 +140,10 @@ export const processParticipantsRouter = router({
   list: companyProcedure
     .input(companyInput.extend({ processCharacterizationId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
+      const recovered = recoveredProcessSelectionInTest(ctx,input.processCharacterizationId,'characterization') ?? realProcessSelection(ctx,input.processCharacterizationId,'characterization');
+      if (recovered) return recovered.participants.sort((a,b)=>a.orderIndex-b.orderIndex).map(participant=>({
+        ...participant,competencies:recovered.rows.processParticipantCompetencies.filter(row=>row.processParticipantId===participant.id).sort((a,b)=>a.id-b.id),
+      }));
       await assertProcessCharacterizationAccess(ctx, input.processCharacterizationId);
       const db = await getDb();
       if (!db) return [];
@@ -184,6 +190,13 @@ export const processParticipantsRouter = router({
   payrollAreaOptions: companyProcedure
     .input(companyInput.extend({ processCharacterizationId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
+      const recovered = recoveredProcessSelectionInTest(ctx,input.processCharacterizationId,'characterization') ?? realProcessSelection(ctx,input.processCharacterizationId,'characterization');
+      if (recovered) {
+        const areas=Array.from(new Set(recovered.rows.payrollEmployees.filter(row=>row.status==='activo').map(row=>row.area.trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'es'));
+        const c=recovered.characterization;
+        const payrollAreaSelection=resolvePayrollAreaSelection(c.payrollAreaSelection,c.payrollArea);
+        return {payrollArea:c.payrollArea,payrollAreaSelection,suggestedPayrollArea:payrollAreaSelection.mode==='none'?suggestedArea(recovered.process.name,areas):null,areas};
+      }
       await assertProcessCharacterizationAccess(ctx, input.processCharacterizationId);
       const db = await getDb();
       if (!db) return {
@@ -532,7 +545,8 @@ export const processParticipantsRouter = router({
       year: z.number().int().min(2020).max(2100),
     }))
     .query(async ({ input, ctx }) => {
-      await assertProcessCharacterizationAccess(ctx, input.processCharacterizationId);
+      const recovered = recoveredProcessSelectionInTest(ctx,input.processCharacterizationId,'characterization') ?? realProcessSelection(ctx,input.processCharacterizationId,'characterization');
+      if (!recovered) await assertProcessCharacterizationAccess(ctx, input.processCharacterizationId);
       const db = await getDb();
       if (!db) return {
         participants: [],
@@ -542,7 +556,7 @@ export const processParticipantsRouter = router({
         totalPerformance: null,
       };
 
-      const [characterization] = await db.select({
+      const [characterization] = recovered ? [recovered.characterization] : await db.select({
         id: processCharacterizations.id,
         processId: processCharacterizations.processId,
         payrollArea: processCharacterizations.payrollArea,
@@ -568,10 +582,10 @@ export const processParticipantsRouter = router({
         pendingEvaluations: 0,
         totalPerformance: null,
       };
-      const participants = await db.select().from(processParticipants)
+      const participants = recovered ? recovered.participants.sort((a,b)=>a.orderIndex-b.orderIndex) : await db.select().from(processParticipants)
         .where(inArray(processParticipants.processCharacterizationId, [characterization.id, characterization.processId]))
         .orderBy(asc(processParticipants.orderIndex));
-      const activeEmployees = await db.select().from(payrollEmployees)
+      const activeEmployees = recovered ? recovered.rows.payrollEmployees.filter(row=>row.status==='activo').sort((a,b)=>a.fullName.localeCompare(b.fullName)) : await db.select().from(payrollEmployees)
         .where(and(eq(payrollEmployees.companyId, input.companyId), eq(payrollEmployees.status, "activo")))
         .orderBy(asc(payrollEmployees.fullName));
       const payrollAreaSelection = resolvePayrollAreaSelection(
@@ -581,17 +595,17 @@ export const processParticipantsRouter = router({
       const areaEmployees = activeEmployees.filter((employee) => isPayrollAreaEligible(payrollAreaSelection, employee.area));
 
       const participantIds = participants.map((participant) => participant.id);
-      const assignments = participantIds.length
+      const assignments = recovered ? recovered.rows.participantWorkerAssignments.filter(row=>participantIds.includes(row.processParticipantId)) : participantIds.length
         ? await db.select().from(participantWorkerAssignments)
           .where(inArray(participantWorkerAssignments.processParticipantId, participantIds))
         : [];
       const assignmentIds = assignments.map((assignment) => assignment.id);
-      const kpis = assignmentIds.length
+      const kpis = recovered ? recovered.rows.participantWorkerKpis.filter(row=>assignmentIds.includes(row.participantWorkerAssignmentId)&&row.year===input.year) : assignmentIds.length
         ? await db.select().from(participantWorkerKpis)
           .where(and(inArray(participantWorkerKpis.participantWorkerAssignmentId, assignmentIds), eq(participantWorkerKpis.year, input.year)))
         : [];
       const kpiIds = kpis.map((kpi) => kpi.id);
-      const values = kpiIds.length
+      const values = recovered ? recovered.rows.participantWorkerKpiValues.filter(row=>kpiIds.includes(row.participantWorkerKpiId)) : kpiIds.length
         ? await db.select().from(participantWorkerKpiValues)
           .where(inArray(participantWorkerKpiValues.participantWorkerKpiId, kpiIds))
         : [];
@@ -657,11 +671,15 @@ export const processParticipantsRouter = router({
 
   performanceByArea: companyProcedure
     .input(companyInput.extend({ year: z.number().int().min(2020).max(2100) }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      const recovered = recoveredCompanySelectionInTest(ctx,input.companyId) ?? realCompanySelection(ctx,input.companyId);
       const db = await getDb();
       if (!db) return { areas: [], withoutEvaluation: 0 };
 
-      const processRows = await db.select({
+      const processRows = recovered ? recovered.rows.processCharacterizations.map(c=>{
+        const p=recovered.rows.processes.find(p=>p.id===c.processId)!;
+        return {processCharacterizationId:c.id,processId:p.id,processName:p.name};
+      }).sort((a,b)=>a.processName.localeCompare(b.processName)) : await db.select({
         processCharacterizationId: processCharacterizations.id,
         processId: processes.id,
         processName: processes.name,
@@ -679,24 +697,24 @@ export const processParticipantsRouter = router({
         ...characterizationIds,
         ...processRows.map((process) => process.processId),
       ]));
-      const participants = await db.select().from(processParticipants)
+      const participants = recovered ? recovered.rows.processParticipants : await db.select().from(processParticipants)
         .where(inArray(processParticipants.processCharacterizationId, participantReferenceIds));
       const participantIds = participants.map((participant) => participant.id);
-      const assignments = participantIds.length
+      const assignments = recovered ? recovered.rows.participantWorkerAssignments.filter(row=>participantIds.includes(row.processParticipantId)) : participantIds.length
         ? await db.select().from(participantWorkerAssignments)
           .where(inArray(participantWorkerAssignments.processParticipantId, participantIds))
         : [];
       const assignmentIds = assignments.map((assignment) => assignment.id);
-      const kpis = assignmentIds.length
+      const kpis = recovered ? recovered.rows.participantWorkerKpis.filter(row=>assignmentIds.includes(row.participantWorkerAssignmentId)&&row.year===input.year) : assignmentIds.length
         ? await db.select().from(participantWorkerKpis)
           .where(and(inArray(participantWorkerKpis.participantWorkerAssignmentId, assignmentIds), eq(participantWorkerKpis.year, input.year)))
         : [];
       const kpiIds = kpis.map((kpi) => kpi.id);
-      const values = kpiIds.length
+      const values = recovered ? recovered.rows.participantWorkerKpiValues.filter(row=>kpiIds.includes(row.participantWorkerKpiId)) : kpiIds.length
         ? await db.select().from(participantWorkerKpiValues)
           .where(inArray(participantWorkerKpiValues.participantWorkerKpiId, kpiIds))
         : [];
-      const activeEmployees = await db.select().from(payrollEmployees)
+      const activeEmployees = recovered ? recovered.rows.payrollEmployees.filter(row=>row.status==='activo') : await db.select().from(payrollEmployees)
         .where(and(eq(payrollEmployees.companyId, input.companyId), eq(payrollEmployees.status, "activo")));
 
       const activeEmployeeById = new Map(activeEmployees.map((employee) => [employee.id, employee]));
@@ -726,7 +744,7 @@ export const processParticipantsRouter = router({
       });
 
       const calculatedAreas = processRows.map((process) => {
-        const processParticipantsRows = [
+        const processParticipantsRows = recovered ? recovered.participants.filter(p=>p.processId===process.processId).map(p=>p.row) : [
           ...(participantsByCharacterization.get(process.processCharacterizationId) || []),
           ...(participantsByCharacterization.get(process.processId) || []),
         ].filter((participant, index, rows) => rows.findIndex((row) => row.id === participant.id) === index);

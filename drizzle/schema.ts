@@ -3322,6 +3322,35 @@ export const annualHistoricalResolutions = mysqlTable("annualHistoricalResolutio
 export type AnnualHistoricalResolution = typeof annualHistoricalResolutions.$inferSelect;
 export type InsertAnnualHistoricalResolution = typeof annualHistoricalResolutions.$inferInsert;
 
+/** Typed ownership decisions: canonical control metadata, never copied to aw_*.
+ * TEST-only writer/reader; immutable identity and full source/topology hashes.
+ * Numeric business IDs have no FK: their identity includes company/workspaces/table.
+ */
+export const annualOwnerResolutions = mysqlTable("annualOwnerResolutions", {
+  id: int("id").autoincrement().primaryKey(),
+  companyId: int("companyId").notNull(),
+  sourceWorkspaceId: int("sourceWorkspaceId").notNull(),
+  sourceYear: int("sourceYear").notNull(),
+  targetWorkspaceId: int("targetWorkspaceId").notNull(),
+  targetYear: int("targetYear").notNull(),
+  tableName: mysqlEnum("tableName", ["processParticipants", "processResources"]).notNull(),
+  rowId: int("rowId").notNull(),
+  expectedReference: int("expectedReference").notNull(),
+  referenceKind: mysqlEnum("referenceKind", ["process", "characterization"]).notNull(),
+  confirmedProcessId: int("confirmedProcessId").notNull(),
+  characterizationId: int("characterizationId").notNull(),
+  expectedRowHash: varchar("expectedRowHash", { length: 64 }).notNull(),
+  expectedTopologyHash: varchar("expectedTopologyHash", { length: 64 }).notNull(),
+  schemaVersion: int("schemaVersion").default(1).notNull(),
+  actorJson: text("actorJson").notNull(),
+  confirmedAtIso: varchar("confirmedAtIso", { length: 24 }).notNull(),
+  receiptHash: varchar("receiptHash", { length: 64 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  decisionUnique: unique("annual_owner_resolutions_identity_unique").on(t.companyId, t.sourceWorkspaceId, t.targetWorkspaceId, t.tableName, t.rowId),
+  scopeIndex: index("annual_owner_resolutions_scope_index").on(t.companyId, t.sourceYear, t.targetYear),
+}));
+
 /** Reportes entre áreas: registro único compartido, no se clona por año. */
 export const operationalReports = mysqlTable("operationalReports", {
   id: int("id").autoincrement().primaryKey(),

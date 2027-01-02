@@ -2,6 +2,8 @@ import { TRPCError } from '@trpc/server';
 import type { AnnualDataset, AnnualRow } from './migration';
 import { allowsHistoricalScalarReference } from './historicalScalarReferences';
 import type { ValidatedHistoricalScalars } from './historicalScalarReferences';
+import { assertContextWorkspace, assertContextProjection, assertResolvedGraph } from './ownerResolutionTest';
+import type { TypedParticipantScope } from './ownerResolutionTest';
 
 export type AnnualParticipantParentTable =
   | 'processParticipants'
@@ -70,7 +72,9 @@ export function collectAnnualParticipantDependencies(
   destination: AnnualDataset,
   selected: AnnualDataset,
   historicalScalars?: ValidatedHistoricalScalars,
+  typed?: TypedParticipantScope,
 ): AnnualParticipantDependencyPlan {
+  if (typed) { assertContextWorkspace(typed.context,typed.source); assertContextProjection(typed.context,typed.target); }
   const additions: AnnualDataset = new Map([
     ['processParticipants', []],
     ['participantWorkerAssignments', []],
@@ -149,6 +153,10 @@ export function collectAnnualParticipantDependencies(
     return old.length ? old : planned;
   };
   const assertParticipantOwner = (participant: AnnualRow, ref: AnnualParticipantReference) => {
+    if (typed) {
+      const graph:AnnualDataset=new Map(['processes','processCharacterizations'].map(table=>[table,Array.from(new Set([...(destination.get(table)||[]).map(r=>Number(r.id)),...(selected.get(table)||[]).map(r=>Number(r.id))])).flatMap(id=>effectiveRows(table,id))]));
+      if (assertResolvedGraph(typed.context,'processParticipants',participant,graph,typed.target.id===typed.context.targetId)) return;
+    }
     const id = Number(participant.processCharacterizationId);
     const chars = effectiveRows('processCharacterizations', id), processes = effectiveRows('processes', id);
     if (!Number.isSafeInteger(id) || id <= 0 || chars.length > 1 || processes.length > 1 ||

@@ -4,11 +4,15 @@ import { getDb } from "../db";
 import { processCharacterizations } from "../../drizzle/schema";
 import { eq } from "drizzle-orm";
 import { assertProcessAccessById } from "../_core/companyPermissions";
+import { recoveredProcessSelectionInTest } from "../annual/recoveredReadsTest";
+import { realProcessSelection } from "../annual/ownerReads";
 
 export const processCharacterizationRouter = router({
   getByProcessId: companyProcedure
     .input(z.object({ processId: z.number() }))
     .query(async ({ input, ctx }) => {
+      const recovered = recoveredProcessSelectionInTest(ctx,input.processId,'process') ?? realProcessSelection(ctx,input.processId,'process');
+      if (recovered) return recovered.characterization;
       await assertProcessAccessById(ctx, input.processId);
       const db = await getDb();
       if (!db) return null;

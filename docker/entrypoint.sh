@@ -4,6 +4,9 @@ set -eu
 echo "[entrypoint] Ensuring additive annual namespace compatibility..."
 node scripts/annual-additive-schema.mjs
 
+echo "[entrypoint] Ensuring additive annual-owner metadata..."
+ANNUAL_OWNER_BOOTSTRAP_PRODUCTION=true node scripts/annual-owner-additive-schema.mjs
+
 echo "[entrypoint] Ensuring additive course reading positions..."
 COURSE_READING_BOOTSTRAP_PRODUCTION=true node scripts/course-reading-additive-schema.mjs
 

@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import type { AnnualWorkspaceRecord } from "./store";
 import { BUSINESS_TABLE_NAMES } from "./manifest";
 import { acquireAnnualCompanyLease, assertLeaseWorkspaceWritable, runWithAnnualLeaseOwner, type AnnualCompanyLease } from "./lease";
+import { captureRecoveredAnnualSqlGuardInTest, hasRecoveredAnnualReadSessionInTest } from "./recoveredReadsTest";
 
 export type AnnualScope = { workspace: AnnualWorkspaceRecord };
 const annualScope = new AsyncLocalStorage<AnnualScope | undefined>();
@@ -311,6 +312,11 @@ export function rewriteAnnualSql(sql: string, workspace: AnnualWorkspaceRecord):
 /** A metadata-bound client, never a mutable global year or per-request connection. */
 export function createAnnualClientProxy<T extends object>(client: T, workspace: AnnualWorkspaceRecord, validateInput?: () => Promise<void>): T {
   const snapshot = Object.freeze({ ...workspace, strategy: Object.freeze({ ...workspace.strategy }) });
+  const recoveredGuard=captureRecoveredAnnualSqlGuardInTest();
+  const checkRecovered=(knownRead:boolean)=>{
+    if (recoveredGuard) recoveredGuard(snapshot,knownRead);
+    else if (hasRecoveredAnnualReadSessionInTest()) throw new TRPCError({code:'PRECONDITION_FAILED',message:'Handle SQL no vinculado a la vista recuperada TEST'});
+  };
   function proxy<U extends object>(object: U, pinned?: WriteLeaseState, detached = false, callback = false): U {
     return new Proxy(object, {
     get(target, property, receiver) {
@@ -326,6 +332,7 @@ export function createAnnualClientProxy<T extends object>(client: T, workspace: 
           const sqlTokens = tokenize(originalSql).filter(token => token.kind !== "comment");
           const readOnly = isReadOnly(sqlTokens);
           const knownRead = isKnownReadOnly(sqlTokens);
+          checkRecovered(knownRead);
           const beginsTransaction = snapshot.status === "open" && ["BEGIN", "START", "SET"].includes(keyword(sqlTokens[0]));
           const scopedArgs = [...args];
           scopedArgs[0] = typeof first === "string" ? rewritten : { ...first as object, sql: rewritten };
@@ -347,11 +354,13 @@ export function createAnnualClientProxy<T extends object>(client: T, workspace: 
           const execute = async (held?: WriteLeaseState) => {
             if (held?.finished) throw new TRPCError({ code: "FORBIDDEN", message: "La operación anual ya finalizó." });
             if (validateInput) await validateInput();
+            checkRecovered(knownRead);
             // Every SQL after lease admission uses its SAME connection. This
             // covers transactions and avoids holding one connection for a lock
             // while attempting to borrow another for the business write.
             if (held && (!readOnly || (snapshot.status === "open" && !knownRead) || held.acquiring)) {
               const lease = await leaseFor(held);
+              checkRecovered(knownRead);
               return Reflect.apply(Reflect.get(lease.connection, property), lease.connection, scopedArgs);
             }
             // A pinned handle may outlive its released lease. Late known reads
@@ -370,7 +379,7 @@ export function createAnnualClientProxy<T extends object>(client: T, workspace: 
             return Promise.reject(new TRPCError({ code: "FORBIDDEN", message: "La operación anual está finalizando; no admite SQL diferido que requiera lease." }));
           }
           if (state) return trackSql(state, execute(state));
-          if (readOnly && !beginsTransaction) return validateInput ? validateInput().then(() => Reflect.apply(value, target, scopedArgs)) : Reflect.apply(value, target, scopedArgs);
+          if (readOnly && !beginsTransaction) return validateInput ? validateInput().then(() => {checkRecovered(knownRead);return Reflect.apply(value,target,scopedArgs);}) : Reflect.apply(value, target, scopedArgs);
           if (beginsTransaction && !state) throw new Error("SQL anual: transacción requiere runInAnnualScope async o getConnection scoped con release; no se permite BEGIN aislado en un pool.");
           // A metadata-bound handle can escape its request. A new direct write
           // is still checked against live metadata under the common lock.
@@ -381,6 +390,7 @@ export function createAnnualClientProxy<T extends object>(client: T, workspace: 
       if (property === "getConnection") {
         if (typeof value !== "function") throw new Error("Pool SQL anual inválido.");
         return async (...args: unknown[]) => {
+          checkRecovered(false);
           if (snapshot.status === "closed") {
             if (validateInput) await validateInput();
             return proxy(await Reflect.apply(value, target, args) as object);

@@ -14,6 +14,8 @@ import {
 import { getDb } from "../db";
 import { companyPersonnelManagementProcedure, companyProcedure, companyReadProcedure, router } from "../_core/trpc";
 import { getAnnualScope } from "../annual/runtime";
+import { recoveredCompanySelectionInTest } from "../annual/recoveredReadsTest";
+import { realCompanySelection } from "../annual/ownerReads";
 
 const employeeInput = z.object({
   companyId: z.number(),
@@ -362,11 +364,17 @@ export const payrollRouter = router({
    */
   jobDescriptions: companyReadProcedure
     .input(z.object({ companyId: z.number().int().positive() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) return [];
+      const recovered = recoveredCompanySelectionInTest(ctx, input.companyId)
+        ?? realCompanySelection(ctx, input.companyId);
 
-      const processRows = await db
+      const processRows = recovered
+        ? recovered.rows.processes
+            .map(({ id, name, processType }) => ({ id, name, processType }))
+            .sort((left, right) => left.name.localeCompare(right.name) || left.id - right.id)
+        : await db
         .select({
           id: processes.id,
           name: processes.name,
@@ -379,7 +387,11 @@ export const payrollRouter = router({
       if (!processRows.length) return [];
 
       const processIds = processRows.map(process => process.id);
-      const characterizationRows = await db
+      const characterizationRows = recovered
+        ? recovered.rows.processCharacterizations
+            .map(({ id, processId, macroProcess }) => ({ id, processId, macroProcess }))
+            .sort((left, right) => left.id - right.id)
+        : await db
         .select({
           id: processCharacterizations.id,
           processId: processCharacterizations.processId,
@@ -397,7 +409,18 @@ export const payrollRouter = router({
           [...processIds, ...characterizationRows.map(characterization => characterization.id)]
         )
       );
-      const participantRows = allowedReferences.length
+      const participantRows = recovered
+        ? recovered.rows.processParticipants.map(participant => ({
+            id: participant.id,
+            processCharacterizationId: participant.processCharacterizationId,
+            position: participant.position,
+            objective: participant.objective,
+            responsibility: participant.responsibility,
+            authority: participant.authority,
+            orderIndex: participant.orderIndex,
+            updatedAt: participant.updatedAt,
+          }))
+        : allowedReferences.length
         ? await db
             .select({
               id: processParticipants.id,
@@ -418,7 +441,18 @@ export const payrollRouter = router({
               )
             )
         : [];
-      const competencyRows = participantRows.length
+      const competencyRows = recovered
+        ? recovered.rows.processParticipantCompetencies
+            .map(competency => ({
+              id: competency.id,
+              processParticipantId: competency.processParticipantId,
+              name: competency.name,
+              competencyType: competency.competencyType,
+              competencyLevel: competency.competencyLevel,
+              updatedAt: competency.updatedAt,
+            }))
+            .sort((left, right) => left.id - right.id)
+        : participantRows.length
         ? await db
             .select({
               id: processParticipantCompetencies.id,
@@ -466,12 +500,13 @@ export const payrollRouter = router({
       >();
 
       for (const participant of participantRows) {
-        // Prioriza el vínculo canónico a caracterización y conserva el fallback
-        // histórico al id del proceso.
-        const processId =
-          processByCharacterizationId.get(participant.processCharacterizationId) ??
-          participant.processCharacterizationId;
-        if (!processById.has(processId)) continue;
+        // Las vistas TEST/live usan únicamente el propietario verificado; sin ellas se conserva
+        // el vínculo canónico a caracterización y el fallback histórico.
+        const processId = recovered
+          ? recovered.participants.find(p => p.row.id === participant.id)?.processId
+          : processByCharacterizationId.get(participant.processCharacterizationId) ??
+            participant.processCharacterizationId;
+        if (processId === undefined || !processById.has(processId)) continue;
         const positions = positionsByProcessId.get(processId) || [];
         positions.push(participant);
         positionsByProcessId.set(processId, positions);
