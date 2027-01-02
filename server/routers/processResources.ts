@@ -7,11 +7,15 @@ import {
   assertProcessCharacterizationAccess,
   assertProcessResourceAccess,
 } from "../_core/companyPermissions";
+import { recoveredProcessSelectionInTest } from "../annual/recoveredReadsTest";
+import { realProcessSelection } from "../annual/ownerReads";
 
 export const processResourcesRouter = router({
   list: companyProcedure
     .input(z.object({ processCharacterizationId: z.number() }))
     .query(async ({ input, ctx }) => {
+      const recovered = recoveredProcessSelectionInTest(ctx,input.processCharacterizationId,'characterization') ?? realProcessSelection(ctx,input.processCharacterizationId,'characterization');
+      if (recovered) return recovered.resources;
       await assertProcessCharacterizationAccess(ctx, input.processCharacterizationId);
       const db = await getDb();
       if (!db) return [];
@@ -26,6 +30,12 @@ export const processResourcesRouter = router({
   listByParticipant: companyProcedure
     .input(z.object({ processCharacterizationId: z.number() }))
     .query(async ({ input, ctx }) => {
+      const recovered = recoveredProcessSelectionInTest(ctx,input.processCharacterizationId,'characterization') ?? realProcessSelection(ctx,input.processCharacterizationId,'characterization');
+      if (recovered) return recovered.participants.map(participant=>({
+        participant,resources:recovered.resources.filter(resource=>resource.participantId!==null
+          ? resource.participantId===participant.id
+          : resource.participant===participant.position && recovered.participants.filter(p=>p.position===resource.participant).length===1),
+      }));
       await assertProcessCharacterizationAccess(ctx, input.processCharacterizationId);
       const db = await getDb();
       if (!db) return [];

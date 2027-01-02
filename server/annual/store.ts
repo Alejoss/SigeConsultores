@@ -6,6 +6,7 @@ import { withoutAnnualScope } from './runtime';
 import { namespaceTable, quoteIdentifier } from './manifest';
 import { copyWorkspaceRows, prepareNamespace, incorporateProcessRows, readCompanyDataset, collectAnnualFileKeys, companyOwnershipPredicate } from './migration';
 import { withAnnualCompanyLease } from './lease';
+import { withRealOwnerIncorporationContextOnConnection } from './ownerResolution';
 
 export const BASE_YEAR = 2026;
 export interface AnnualStrategy {
@@ -132,7 +133,7 @@ export async function incorporateApprovedProcess(input:{companyId:number;year:nu
       if (!cycle || cycle.status !== 'ready' || cycle.managerApprovalStatus !== 'approved' || !cycle.managerReviewedAt) throw new TRPCError({code:'PRECONDITION_FAILED',message:'Se requiere ciclo ready y aprobación real de Gerencia'});
       const decisions = await annualRows(c,'SELECT * FROM planningCycleDecisions WHERE targetCycleId=? ORDER BY id FOR UPDATE',[cycle.id]);
       if (decisions.some(d=>!['migrate','close','review'].includes(d.decision))) throw new TRPCError({code:'PRECONDITION_FAILED',message:'Todas las decisiones deben estar resueltas'});
-      const snapshotHash = await incorporateProcessRows(c,source,target,input.processId,cycle,decisions);
+      const snapshotHash = await withRealOwnerIncorporationContextOnConnection(c,{companyId:input.companyId,sourceYear:source.year,targetYear:target.year,actor:input.actor},context=>incorporateProcessRows(c,source,target,input.processId,cycle,decisions,context));
       await c.query("UPDATE annualProcessStates SET status='incorporated',sourceCycleId=?,approvalSnapshotHash=?,incorporatedByJson=?,incorporatedAt=CURRENT_TIMESTAMP WHERE id=?",[cycle.id,snapshotHash,JSON.stringify(normalizeAnnualActor(input.actor)),state.id]);
       await c.commit(); return {alreadyIncorporated:false};
     } catch(error) { await c.rollback(); throw error; }

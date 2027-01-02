@@ -10,9 +10,13 @@ import {
 } from '../annual/store';
 import type { AnnualActor } from '../annual/store';
 import { reviewAnnualPreparation, recoverAnnualPreparation } from '../annual/recovery';
+import { previewRealOwnerDecisions, recordRealOwnerDecisions } from '../annual/ownerResolution';
 const companyInput = z.object({ companyId:z.number().int().positive() });
 const yearInput = companyInput.extend({year:z.number().int().min(BASE_YEAR).max(2100)});
 export const annualStrategyInput = z.object({purpose:z.boolean(),mission:z.boolean(),vision:z.boolean(),values:z.boolean(),policy:z.boolean(),strategicObjectives:z.boolean()}).strict();
+const ownerPickInput=z.object({table:z.enum(['processParticipants','processResources']),rowId:z.number().int().positive(),referenceKind:z.enum(['process','characterization']),confirmedProcessId:z.number().int().positive(),characterizationId:z.number().int().positive()}).strict();
+const ownerChoiceInput=ownerPickInput.extend({expectedReference:z.number().int().positive(),expectedRowHash:z.string().regex(/^[a-f0-9]{64}$/),expectedTopologyHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
+const ownerScopeInput=companyInput.extend({sourceYear:z.literal(2026),targetYear:z.literal(2027)});
 function actor(ctx:TrpcContext):AnnualActor {
   if (ctx.user?.role==='admin') return {role:'admin',accountId:ctx.user.id,name:ctx.user.name};
   if (ctx.manager) return {role:'manager',companyId:ctx.manager.companyId,name:ctx.manager.managerEmail};
@@ -50,6 +54,14 @@ export const annualWorkspacesRouter=router({
   reviewPreparation:companyPersonnelManagementProcedure.input(yearInput).query(async({input,ctx})=> {
     assertSelectedCompany(input.companyId,ctx);
     return withoutAnnualScope(()=>reviewAnnualPreparation({...input,actor:actor(ctx)}));
+  }),
+  previewOwnerDecisions:companyPersonnelManagementProcedure.input(ownerScopeInput.extend({choices:z.array(ownerPickInput).min(1).max(20)})).query(async({input,ctx})=> {
+    assertSelectedCompany(input.companyId,ctx);
+    return withoutAnnualScope(()=>previewRealOwnerDecisions({...input,actor:actor(ctx)}));
+  }),
+  confirmOwnerDecisions:companyPersonnelManagementProcedure.input(ownerScopeInput.extend({choices:z.array(ownerChoiceInput).min(1).max(20),confirmation:z.literal('REGISTRAR PROPIETARIOS 2027')})).mutation(async({input,ctx})=> {
+    assertSelectedCompany(input.companyId,ctx);
+    return withoutAnnualScope(()=>recordRealOwnerDecisions({...input,actor:actor(ctx)}));
   }),
   recoverPreparation:companyPersonnelManagementProcedure.input(yearInput.extend({workspaceId:z.number().int().positive(),sourceYear:z.number().int().min(BASE_YEAR).max(2099),strategy:annualStrategyInput,proof:z.string().regex(/^[a-f0-9]{64}$/),confirmation:z.string()})).mutation(async({input,ctx})=> {
     assertSelectedCompany(input.companyId,ctx);

@@ -17,6 +17,11 @@ import {
   assertAnnualWorkspaceWritable, runInAnnualScope, runWithAnnualInputValidation, withoutAnnualScope,
   runWithAnnualWriteGuard, validateAnnualWriteAccess,
 } from "./runtime";
+import { assertRecoveredAnnualRequestSelectionInTest, withRecoveredAnnualRequestInTest } from "./recoveredReadsTest";
+import {
+  getLiveProcessForAccess, getLiveResolvedCharacterizationOwner, getLiveResolvedRowOwner,
+  withRealAnnualOwnerReads,
+} from "./ownerReads";
 
 // Control/identity endpoints retain their canonical services and existing ACLs.
 // planningCycles is deliberately wrapped in the source year by its own service.
@@ -116,6 +121,15 @@ function sourceProcessIds(path: string, body: Record<string, unknown>): number[]
 
 async function processIdsForPreparation(path: string, body: Record<string, unknown>): Promise<number[]> {
   const ids = directProcessIds(body);
+  // ID-only resource edits use the confirmed row owner, not a colliding raw FK.
+  if (path.split(".")[0] === "processResources" && (body.resourceId ?? body.id) !== undefined) {
+    const owner = getLiveResolvedRowOwner("processResources", positiveId(body.resourceId ?? body.id, "Recurso"));
+    if (owner) return Array.from(new Set([...ids, owner.process.id]));
+  }
+  if (body.processCharacterizationId !== undefined) {
+    const owner = getLiveResolvedCharacterizationOwner(positiveId(body.processCharacterizationId, "Caracterización"));
+    if (owner) return Array.from(new Set([...ids, owner.process.id]));
+  }
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Base de datos no disponible." });
   if (body.processCharacterizationId !== undefined) {
@@ -169,11 +183,14 @@ async function processIdsForPreparation(path: string, body: Record<string, unkno
 
 async function assertInputProcessAccess(ctx: TrpcContext, workspace: AnnualWorkspaceRecord, ids: number[], sourceIds: number[] = ids): Promise<void> {
   if (!ids.length) return;
-  const db = await getDb();
-  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Base de datos no disponible." });
   for (const id of ids) {
     if (sourceIds.includes(id)) assertProcessAccess(ctx, id);
-    const [process] = await db.select({ companyId: processes.companyId }).from(processes).where(eq(processes.id, id)).limit(1);
+    let process: { companyId: number } | undefined = getLiveProcessForAccess(id);
+    if (!process) {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Base de datos no disponible." });
+      [process] = await db.select({ companyId: processes.companyId }).from(processes).where(eq(processes.id, id)).limit(1);
+    }
     if (!process || process.companyId !== workspace.companyId) {
       throw new TRPCError({ code: "FORBIDDEN", message: "El proceso del input no pertenece a la empresa del espacio anual." });
     }
@@ -183,11 +200,12 @@ async function assertInputProcessAccess(ctx: TrpcContext, workspace: AnnualWorks
 export async function runInAnnualRequestScope<T>(options: {
   ctx: TrpcContext; path: string; type: string; rawInput: unknown;
 }, operation: () => T): Promise<T> {
-  if (!usesAnnualBusinessScope(options.path)) return withoutAnnualScope(operation);
+  assertRecoveredAnnualRequestSelectionInTest(options);
+  if (!usesAnnualBusinessScope(options.path)) return withRecoveredAnnualRequestInTest(options,undefined,async()=>withoutAnnualScope(operation));
   const workspace = await resolveAnnualRequestWorkspace(options.ctx, options.rawInput);
-  if (!workspace) return withoutAnnualScope(operation);
+  if (!workspace) return withRecoveredAnnualRequestInTest(options,undefined,async()=>withoutAnnualScope(operation));
   if (options.type !== "query") assertAnnualWorkspaceWritable(workspace);
-  return runInAnnualScope(workspace, () => runWithAnnualWriteGuard(async () => {
+  return withRecoveredAnnualRequestInTest(options,workspace,async()=>runInAnnualScope(workspace, () => withRealAnnualOwnerReads(workspace, () => runWithAnnualWriteGuard(async () => {
     const body = inputObject(options.rawInput);
     if (options.type !== "query") await validateAnnualWriteAccess();
     await assertInputProcessAccess(options.ctx, workspace, directProcessIds(body), sourceProcessIds(options.path, body));
@@ -207,7 +225,7 @@ export async function runInAnnualRequestScope<T>(options: {
       }
     }
     return operation();
-  }));
+  }))));
 }
 
 /**

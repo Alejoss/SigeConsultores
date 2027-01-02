@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/mysql2";
 import { createPool, type Pool } from "mysql2/promise";
 import { createAnnualClientProxy, getAnnualScope, validateAnnualRequestInput } from "./annual/runtime";
+import { hasRecoveredAnnualReadSessionInTest } from "./annual/recoveredReadsTest";
 import { sql, eq, and, or, desc, asc, inArray } from "drizzle-orm";
 import {
   InsertAccount,
@@ -91,6 +92,7 @@ export async function getDb() {
   if (!scope) return getBaseDb();
   const { workspace } = scope;
   if (!process.env.DATABASE_URL && !_pool) throw new Error("Database not available for annual workspace; no base fallback.");
+  if (hasRecoveredAnnualReadSessionInTest()) return drizzle(createAnnualClientProxy(getDatabasePool(),workspace,validateAnnualRequestInput));
   const key = JSON.stringify([workspace.id, workspace.companyId, workspace.year,
     workspace.sourceYear, workspace.storage, workspace.status, workspace.strategy]);
   let db = scopedDatabases.get(key);

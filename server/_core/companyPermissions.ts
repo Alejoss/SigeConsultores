@@ -27,6 +27,7 @@ import type { TrpcContext } from "./context";
 import { getDb } from "../db";
 import { withoutAnnualScope } from "../annual/runtime";
 import { assertModuleAccess, canAccessProcess } from "./teamAccessPolicy";
+import { getLiveResolvedCharacterizationOwner, getLiveResolvedRowOwner } from "../annual/ownerReads";
 
 export type CompanyManagementLevel = "standard" | "coordinator";
 
@@ -172,6 +173,11 @@ export async function assertProcessCharacterizationAccess(
   ctx: TrpcContext,
   characterizationOrProcessId: number
 ): Promise<ProcessReference> {
+  const live = getLiveResolvedCharacterizationOwner(characterizationOrProcessId);
+  if (live) {
+    assertProcessAccess(ctx, live.process);
+    return live.process;
+  }
   const db = await getDb();
   if (!db) internal();
   const [row] = await db
@@ -200,6 +206,11 @@ export async function assertProcessParticipantAccess(
   ctx: TrpcContext,
   participantId: number
 ): Promise<ProcessReference> {
+  const live = getLiveResolvedRowOwner("processParticipants", participantId);
+  if (live) {
+    assertProcessAccess(ctx, live.process);
+    return live.process;
+  }
   const db = await getDb();
   if (!db) internal();
   const [row] = await db
@@ -224,6 +235,11 @@ export async function assertProcessResourceAccess(
   ctx: TrpcContext,
   resourceId: number
 ): Promise<ProcessReference> {
+  const live = getLiveResolvedRowOwner("processResources", resourceId);
+  if (live) {
+    assertProcessAccess(ctx, live.process);
+    return live.process;
+  }
   const db = await getDb();
   if (!db) internal();
   const [row] = await db
